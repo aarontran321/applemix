@@ -1,3 +1,4 @@
+import AppleMixCore
 import CoreAudio
 import Foundation
 
@@ -8,6 +9,7 @@ final class AudioEngine {
         let processes: Set<AudioObjectID>
         let gain: Float
         let deviceUID: String?
+        let eq: EQSettings
         var deviceName: String?
         var output = AudioObjectID(kAudioObjectUnknown)
     }
@@ -29,21 +31,25 @@ final class AudioEngine {
     private var idleRemovals: [String: DispatchWorkItem] = [:]
     private static let idleGrace: TimeInterval = 30
 
+    /// `eq` that is off or flat does not change the unity rule. An EQ that is on and not flat
+    /// keeps a playing app routed at 100% so the callback can run it. A silent app is not tapped for EQ.
     func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
-               boost: Float, deviceUID: String?, playing: Bool = false) {
-        let isDefault = !muted && volume >= 1 && boost == 1 && deviceUID == nil
+               boost: Float, deviceUID: String?, eq: EQSettings = .off, playing: Bool = false) {
+        let plan = MixRoute.plan(volume: volume, muted: muted, boost: boost, deviceUID: deviceUID,
+                                 eq: eq, playing: playing)
         guard !processObjectIDs.isEmpty else {
             remove(key: key)
             return
         }
-        if isDefault {
+        if plan == .unity {
             if !playing {
                 // Keep a warm route through short gaps (track changes), then let the app play directly.
+                // No new tap for a silent app, including one whose EQ is on.
                 guard taps[key] != nil else {
                     remove(key: key)
                     return
                 }
-                route(key: key, mix: Mix(processes: Set(processObjectIDs), gain: 1, deviceUID: nil))
+                route(key: key, mix: Mix(processes: Set(processObjectIDs), gain: 1, deviceUID: nil, eq: eq))
                 if idleRemovals[key] == nil {
                     let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
                     idleRemovals[key] = work
@@ -51,7 +57,7 @@ final class AudioEngine {
                 }
                 return
             }
-            // Never prompt for permission just to pre-warm.
+            // Never prompt for permission just to pre-warm an unused EQ or a 100% slider.
             let status = AudioPermission.status
             guard status == .authorized || status == .unavailable || taps[key] != nil else {
                 remove(key: key)
@@ -61,7 +67,7 @@ final class AudioEngine {
         idleRemovals.removeValue(forKey: key)?.cancel()
         let value = min(1, max(0, volume))
         let mix = Mix(processes: Set(processObjectIDs), gain: muted ? 0 : value * value * boost,
-                      deviceUID: deviceUID)
+                      deviceUID: deviceUID, eq: eq)
         let oldError = errors[key]
         route(key: key, mix: mix)
         if errors[key] != oldError { onChange?() }
@@ -86,6 +92,7 @@ final class AudioEngine {
         if !rebuild, let previous, previous.processes == mix.processes, previous.output == mix.output,
            let tap = taps[key] {
             if previous.gain != mix.gain { tap.setGain(mix.gain) }
+            if previous.eq != mix.eq { tap.setEQ(mix.eq) }
             errors[key] = warning
             return
         }
@@ -160,7 +167,7 @@ final class AudioEngine {
             return
         }
         do {
-            let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain)
+            let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain, eq: mix.eq)
             taps[key] = tap
             errors[key] = warning
             verify(key: key, tap: tap)

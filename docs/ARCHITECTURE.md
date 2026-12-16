@@ -22,10 +22,31 @@ A route is:
    `kAudioAggregateDeviceTapAutoStartKey = 1`).
 3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`) on the aggregate device that copies the tap's
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
-   then `AudioDeviceStart`.
+   then `AudioDeviceStart`. If that app's EQ is on and not flat, the same callback runs a 10-band
+   peaking EQ on the samples it just wrote.
 4. When the app stops playing at 100%, the chain is torn down after the idle grace.
 
 Mute uses the same chain with gain 0 (simple, and avoids a second code path).
+
+### Per-app EQ
+
+Each app has one 10-band graphic EQ (32 Hz–16 kHz, ±12 dB, the same curves as Fine Tune's presets).
+It starts **off and flat**. The panel only stores a curve; it does not create a tap by itself.
+
+The IO callback reads a `vDSP_biquad` setup pointer. Changing a band builds the new setup off the
+callback and swaps that pointer in on the tap's queue, between callbacks. Flat (every band within
+0.05 dB of 0) or off skips the filters entirely, so the copy stays bit-identical to unity gain.
+
+That unused state stays inside the unity rule:
+
+- An app at 100% (unmuted, unboosted, default device) is **not** kept routed just because an EQ
+  exists and is off or flat. Playing apps still get the normal unity warm route; that route's
+  callback does not run the filters.
+- An EQ that is on and not flat **does** keep a playing app routed at 100%, because otherwise the
+  app would play with no processing. Moving a band only swaps coefficients on the route that is
+  already running.
+- A silent app is not tapped for EQ. Settings are saved and applied the next time it plays. The
+  usual 30 s grace still covers a route that was already up.
 
 When the default output device changes (headphones plugged in, AirPods connect), every active chain is rebuilt
 against the new device. When an app quits, its chain is destroyed. On app quit, everything is destroyed
@@ -55,10 +76,11 @@ Per-app granularity is the limit: YouTube in Chrome and Spotify are separate (go
 ## Module ownership and contracts
 
 ```
+Sources/AppleMixCore/EQ.swift    10-band curve, presets, biquad math, unity rule
 Sources/AppleMix/
   App/AppleMixApp.swift          @main, MenuBarExtra(.window), lifecycle      (lead)
   Audio/CoreAudioUtils.swift     typed AudioObject property get/set helpers    (Engine worker)
-  Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain    (Engine worker)
+  Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain + EQ (Engine worker)
   Audio/AudioEngine.swift        key → ProcessTap registry, device-change rebuild (Engine worker)
   Audio/OutputDevice.swift       default output device name + system volume    (Engine worker)
   Audio/AudioPermission.swift    TCC preflight/request for audio capture       (lead)
@@ -76,11 +98,13 @@ import CoreAudio
 final class AudioEngine {
     init()
     /// Apply a volume to an app. `volume` is 0...1 linear UI value (engine maps it to a perceptual gain curve).
-    /// volume >= 1 && !muted && !playing → chain is released (after idleGrace if one exists).
-    /// volume >= 1 && !muted && playing → unity-gain warm route. Otherwise a chain exists with that gain.
-    /// Calling repeatedly with the same processObjectIDs only updates gain (no rebuild, glitch free).
+    /// volume >= 1 && !muted && boost == 1 && deviceUID == nil && !playing → released after idleGrace.
+    /// The same mix while playing → unity-gain warm route, unless `eq` is on and not flat, which keeps the route.
+    /// Otherwise a chain exists with that gain. Off or flat EQ never changes this decision.
+    /// Calling repeatedly with the same processObjectIDs only updates gain and EQ coefficients (no rebuild).
     /// A different processObjectIDs set rebuilds the tap.
-    func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool)
+    func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
+               boost: Float, deviceUID: String?, eq: EQSettings, playing: Bool)
     /// Tear down the chain for this key, if any.
     func remove(key: String)
     func removeAll()
@@ -123,7 +147,7 @@ final class AudioProcessMonitor {
 
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
 - No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
-- Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain from a raw pointer.
+- Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 
 ## Hard-won details (verified on device)

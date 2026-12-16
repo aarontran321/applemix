@@ -1,3 +1,4 @@
+import AppleMixCore
 import ServiceManagement
 import SwiftUI
 
@@ -12,6 +13,8 @@ enum Layout {
     static let maxList: CGFloat = 6 * row + caption
     static let level: CGFloat = 44
     static let volumeStep: Float = 0.05
+    /// Expanded 10-band panel under one app row.
+    static let eqPanel: CGFloat = 200
 }
 
 enum MixerFocus: Hashable {
@@ -25,6 +28,7 @@ struct MixerView: View {
     @State private var focused: MixerFocus?
     @State private var keyboardEngaged = false
     @State private var percentBuffer: String?
+    @State private var eqAppID: String?
     @FocusState private var menuFocused: Bool
 
     var body: some View {
@@ -147,8 +151,11 @@ struct MixerView: View {
             let collapsible = !primary.isEmpty && !others.isEmpty
             let expanded = showOthers || !collapsible
             let visibleOthers = expanded ? others : []
+            let openEQ = (primary + visibleOthers).contains { $0.app.id == eqAppID }
+            let eqExtra: CGFloat = openEQ ? Layout.eqPanel + 8 : 0
             let height = CGFloat(primary.count + visibleOthers.count) * Layout.row
                 + (others.isEmpty || !collapsible ? 0 : Layout.caption)
+                + eqExtra
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -156,7 +163,9 @@ struct MixerView: View {
                             AppRow(app: row.app, store: store,
                                    dimmed: !row.app.isPlaying,
                                    focused: keyboardEngaged && focused == .app(row.app.id),
-                                   percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil)
+                                   percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil,
+                                   eqOpen: eqAppID == row.app.id,
+                                   onToggleEQ: { toggleEQ(row.app.id) })
                                 .id(MixerFocus.app(row.app.id))
                         }
                         if !others.isEmpty {
@@ -171,14 +180,16 @@ struct MixerView: View {
                                 ForEach(others) { row in
                                     AppRow(app: row.app, store: store, dimmed: true,
                                            focused: keyboardEngaged && focused == .app(row.app.id),
-                                           percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil)
+                                           percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil,
+                                           eqOpen: eqAppID == row.app.id,
+                                           onToggleEQ: { toggleEQ(row.app.id) })
                                         .id(MixerFocus.app(row.app.id))
                                 }
                             }
                         }
                     }
                 }
-                .frame(height: min(height, Layout.maxList))
+                .frame(height: min(height, Layout.maxList + eqExtra))
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: focused) { _, newFocus in
                     guard let newFocus else { return }
@@ -212,6 +223,12 @@ struct MixerView: View {
         .menuIndicator(.hidden)
         .help("Ignored apps play at their normal volume")
         .accessibilityLabel("\(store.ignoredApps.count) ignored apps")
+    }
+
+    private func toggleEQ(_ id: String) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            eqAppID = eqAppID == id ? nil : id
+        }
     }
 
     // MARK: - Keyboard
@@ -483,10 +500,27 @@ private struct AppRow: View {
     var dimmed = false
     var focused = false
     var percentBuffer: String?
+    var eqOpen = false
+    var onToggleEQ: () -> Void = {}
     @State private var hovering = false
 
     var body: some View {
         let settings = store.settings(for: app)
+        VStack(alignment: .leading, spacing: 4) {
+            row(settings)
+            if eqOpen {
+                EQPanel(app: app, store: store, playing: app.isPlaying)
+            }
+        }
+        .padding(.leading, Layout.inset)
+        .padding(.trailing, 4)
+        .padding(.bottom, eqOpen ? 4 : 0)
+        .background(focused || hovering ? AnyShapeStyle(.quaternary.opacity(0.6)) : AnyShapeStyle(.clear),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onHover { hovering = $0 }
+    }
+
+    private func row(_ settings: AppSettings) -> some View {
         HStack(spacing: 6) {
             muteButton(muted: settings.muted)
             VStack(alignment: .leading, spacing: 1) {
@@ -539,15 +573,28 @@ private struct AppRow: View {
                 focused: focused,
                 onCommit: { store.setVolume(Float($0) / 100, for: app) }
             )
+            eqButton(settings)
             AppOutputButton(store: store, app: app)
             AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
         }
-        .padding(.leading, Layout.inset)
-        .padding(.trailing, 4)
         .frame(height: Layout.row)
-        .background(focused || hovering ? AnyShapeStyle(.quaternary.opacity(0.6)) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .onHover { hovering = $0 }
+    }
+
+    private func eqButton(_ settings: AppSettings) -> some View {
+        let active = settings.eq.affectsAudio
+        return Button(action: onToggleEQ) {
+            Image(systemName: "slider.vertical.3")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(active ? AnyShapeStyle(.orange) : AnyShapeStyle(eqOpen ? .primary : .secondary))
+                .frame(width: 16, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .layoutPriority(2)
+        .help(eqOpen ? "Hide equalizer" : "Equalizer")
+        .accessibilityLabel(eqOpen ? "Hide equalizer for \(app.name)" : "Equalizer for \(app.name)")
+        .accessibilityValue(active ? "On" : "Off")
     }
 
     /// Clicking the icon mutes, like Control Center. A badge shows the state (always when muted, on hover otherwise).
