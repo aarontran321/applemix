@@ -22,7 +22,9 @@ final class AudioProcessMonitor {
     var onChange: (() -> Void)?
 
     private var listListener: AudioListener?
-    private var outputListeners: [AudioObjectID: AudioListener] = [:]
+    /// IsRunningOutput is the playing flag, but it does not notify for every client.
+    /// IsRunning does, and the output flag has already flipped when that callback runs.
+    private var outputListeners: [AudioObjectID: [AudioListener]] = [:]
     private var observers: [NSObjectProtocol] = []
     private var refreshPending = false
 
@@ -74,7 +76,11 @@ final class AudioProcessMonitor {
             let pid = readProperty(id, kAudioProcessPropertyPID, initial: pid_t(0))
             guard pid > 0, pid != getpid() else { continue }
             if outputListeners[id] == nil {
-                outputListeners[id] = listen(id, kAudioProcessPropertyIsRunningOutput)
+                let listeners = [
+                    listen(id, kAudioProcessPropertyIsRunningOutput),
+                    listen(id, kAudioProcessPropertyIsRunning),
+                ].compactMap { $0 }
+                if !listeners.isEmpty { outputListeners[id] = listeners }
             }
             let running = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))
             let playing = running == 1

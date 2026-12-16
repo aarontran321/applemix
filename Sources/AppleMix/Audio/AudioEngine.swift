@@ -16,6 +16,8 @@ final class AudioEngine {
 
     private var mixes: [String: Mix] = [:]
     private var taps: [String: ProcessTap] = [:]
+    /// How many times the current mix has been rebuilt because its output never clocked.
+    private var routeAttempts: [String: Int] = [:]
     private let outputs = OutputDevices()
     private var rateListeners: [AudioObjectID: (listener: AudioListener, rate: Double)] = [:]
     private(set) var errors: [String: String] = [:]
@@ -100,6 +102,7 @@ final class AudioEngine {
             if previous.gain != mix.gain { tap.setGain(mix.gain) }
             if previous.eq != mix.eq { tap.setEQ(mix.eq) }
             errors[key] = warning
+            if tap.isRunning { routeAttempts[key] = 0 }
             return
         }
         // Keep the old tap muting the app until its replacement starts.
@@ -109,6 +112,7 @@ final class AudioEngine {
 
     func remove(key: String) {
         idleRemovals.removeValue(forKey: key)?.cancel()
+        routeAttempts[key] = nil
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
         if errors.removeValue(forKey: key) != nil { onChange?() }
@@ -186,7 +190,19 @@ final class AudioEngine {
     /// drop the route so the app plays normally again rather than staying silent.
     private func verify(key: String, tap: ProcessTap) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak tap] in
-            guard let self, let tap, self.taps[key] === tap, !tap.isRunning else { return }
+            guard let self, let tap, self.taps[key] === tap, !tap.isRunning else {
+                if tap?.isRunning == true { self?.routeAttempts[key] = 0 }
+                return
+            }
+            // AirPods (and Spotify's audio client) sometimes miss the first start.
+            // One rebuild before giving up, otherwise the app is left playing at full level
+            // while the slider still shows the requested volume.
+            if self.routeAttempts[key, default: 0] < 1, let mix = self.mixes[key] {
+                self.routeAttempts[key] = self.routeAttempts[key, default: 0] + 1
+                self.route(key: key, mix: mix, rebuild: true)
+                return
+            }
+            self.routeAttempts[key] = nil
             self.taps[key] = nil
             self.errors[key] = MixRoute.routeNotApplied
             self.onChange?()

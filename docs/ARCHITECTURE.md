@@ -139,7 +139,7 @@ struct AudioApp: Identifiable, Equatable {
 final class AudioProcessMonitor {
     init()
     private(set) var apps: [AudioApp]
-    var onChange: (() -> Void)?     // listener-driven (process list + per-process running-output), no polling
+    var onChange: (() -> Void)?     // listener-driven (process list + IsRunningOutput + IsRunning), no polling
 }
 ```
 
@@ -180,3 +180,8 @@ final class AudioProcessMonitor {
   It is per process, so apps routed through AppleMix are not ducked during calls.
 - A process tap can't observe audio that another process re-plays from a tap (feedback protection), so
   verify routes by measuring inside the IO callback, not by tapping AppleMix itself.
+- **`IsRunningOutput` does not notify for Spotify.** The value still flips (about 2.5 s after pause, and
+  immediately on play), but a listener on that property never fires, on global or output scope. The app then
+  stays on "not playing" and a saved volume never starts a route. `kAudioProcessPropertyIsRunning` does
+  notify, and `IsRunningOutput` has already updated inside that callback, so listen to both and keep reading
+  `IsRunningOutput` as the playing flag.
