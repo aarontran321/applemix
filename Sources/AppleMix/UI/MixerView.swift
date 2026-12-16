@@ -103,6 +103,7 @@ struct MixerView: View {
                 Slider(value: Binding(get: { store.systemVolume }, set: store.setSystemVolume), in: 0...1)
                     .controlSize(.small)
                     .tint(store.systemMuted ? .gray : nil)
+                    .scrollWheelVolume(get: { store.systemVolume }, set: store.setSystemVolume)
                     .accessibilityLabel("System volume")
                     .accessibilityValue(percent(store.systemVolume))
                 EditablePercentage(
@@ -563,6 +564,10 @@ private struct AppRow: View {
                 ), in: 0...1)
                 .controlSize(.small)
                 .tint(settings.muted ? .gray : nil)
+                .scrollWheelVolume(
+                    get: { store.settings(for: app).volume },
+                    set: { store.setVolume($0, for: app) }
+                )
                 .accessibilityLabel("\(app.name) volume")
                 .accessibilityValue(levelDescription(settings))
             }
