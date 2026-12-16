@@ -69,11 +69,17 @@ public struct EQSettings: Codable, Equatable {
 
 /// Whether this app needs a tap beyond the unity warm-route rule.
 public enum MixRoute: Equatable {
-    /// 100%, unmuted, unboosted, default device, and the EQ is unused — or the app is silent.
-    /// Playing apps stay on a unity warm route; a silent app is not given a new tap.
+    /// 100%, unmuted, unboosted, default device, and the EQ is unused.
+    /// A silent app whose EQ would shape sound is also unity. Playing apps stay on a warm route.
     case unity
     /// Volume, mute, boost, a chosen output, or an EQ that is on and not flat while the app is playing.
+    /// A saved volume still counts while the app is silent; the tap itself waits until playback.
     case engaged
+
+    /// Shown when a playing app's tap never clocks. The slider is left alone, so the wording
+    /// must not claim the level was forced back to 100%.
+    public static let routeNotApplied =
+        "Audio route didn't start on this output device, so the volume slider isn't applied."
 
     public static func plan(volume: Float, muted: Bool, boost: Float, deviceUID: String?,
                             eq: EQSettings, playing: Bool) -> MixRoute {
@@ -81,6 +87,28 @@ public enum MixRoute: Equatable {
         // A silent app is not tapped for EQ. Flat or off never counts as a reason to route.
         if volumeUnity && !(playing && eq.affectsAudio) { return .unity }
         return .engaged
+    }
+
+    /// A new tap only starts once audio is playing. One started while the app is silent
+    /// never gets an IO callback, and the checker then reports a device failure.
+    public static func defersNewTapUntilPlayback(playing: Bool, hasTap: Bool) -> Bool {
+        !playing && !hasTap
+    }
+}
+
+/// Scroll-wheel steps for a 0…1 slider. Precise trackpads use the point delta.
+/// A mouse-wheel detent (not precise) is one 0.05 step, matching the keyboard step.
+public enum ScrollWheelMath {
+    public static func step(value: Float, deltaY: Double, precise: Bool, inverted: Bool,
+                            range: ClosedRange<Float> = 0...1) -> Float {
+        guard deltaY != 0 else { return value }
+        let span = range.upperBound - range.lowerBound
+        let sensitivity = span / 200
+        var delta = deltaY
+        if !precise { delta = delta > 0 ? 10 : -10 }
+        if inverted { delta = -delta }
+        let next = value + Float(delta) * sensitivity
+        return min(range.upperBound, max(range.lowerBound, next))
     }
 }
 

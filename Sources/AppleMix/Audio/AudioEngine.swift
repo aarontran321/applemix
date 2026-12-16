@@ -41,6 +41,12 @@ final class AudioEngine {
             remove(key: key)
             return
         }
+        // Spotify at 51% while paused used to start a tap, get no callbacks, and then
+        // warn that the volume was "left at 100%" under a slider that still said 51%.
+        if MixRoute.defersNewTapUntilPlayback(playing: playing, hasTap: taps[key] != nil) {
+            remove(key: key)
+            return
+        }
         if plan == .unity {
             if !playing {
                 // Keep a warm route through short gaps (track changes), then let the app play directly.
@@ -182,7 +188,7 @@ final class AudioEngine {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak tap] in
             guard let self, let tap, self.taps[key] === tap, !tap.isRunning else { return }
             self.taps[key] = nil
-            self.errors[key] = "Audio route didn't start on this output device; volume left at 100%"
+            self.errors[key] = MixRoute.routeNotApplied
             self.onChange?()
         }
     }
