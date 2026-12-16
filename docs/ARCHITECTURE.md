@@ -135,5 +135,13 @@ final class AudioProcessMonitor {
   route never counts as microphone use.
 - **Calls:** FaceTime/Phone audio is played by `avconferenced`, which is attributed to whichever call app is
   running. Tapping a call can affect echo cancellation on speakers; with headphones it is fine.
+- **Ducking (why FaceTime below 100% sounded muted).** While a call (or AirPods hearing features) runs,
+  `avconferenced` is a *ducker*: coreaudiod scales every other client on the device to 0.178 (-15 dB), and our
+  re-played call audio counts as "other". FineTune has the same problem (its docs say to exclude call apps).
+  Fix: the private device property `kAudioDevicePropertyProcessDuckOptOut` = `'nodk'`, **output scope**, UInt32 1
+  (found by disassembling `HALS_Device::HasProperty`; it is what systemsoundserverd uses). Set on the output
+  device and the aggregate when a route starts. Verify with
+  `log show --process coreaudiod | grep "ducked with a combined volume scalar"`: our pid should read 1.000000.
+  It is per process, so apps routed through AppleMix are not ducked during calls.
 - A process tap can't observe audio that another process re-plays from a tap (feedback protection), so
   verify routes by measuring inside the IO callback, not by tapping AppleMix itself.

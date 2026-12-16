@@ -69,6 +69,10 @@ final class ProcessTap {
                        "Could not register audio callback")
         guard let ioProc else { throw AudioError("Missing audio callback") }
         disableHardwareInputs(ioProc)
+        // Calls (FaceTime via avconferenced) duck every other client to ~-15 dB. Our output *is* the
+        // app's audio, so a re-played call would be ducked under itself and sound muted.
+        output.optOutOfDucking()
+        aggregateID.optOutOfDucking()
         try checkAudio(AudioDeviceStart(aggregateID, ioProc), "Could not start audio output")
     }
 
@@ -118,6 +122,19 @@ final class ProcessTap {
 }
 
 extension AudioObjectID {
+    /// Private HAL property `kAudioDevicePropertyProcessDuckOptOut` ('nodk', output scope, UInt32):
+    /// excludes this process's output on the device from system ducking (voice-processing calls,
+    /// alerts). It's what systemsoundserverd uses; verified on macOS 26 via coreaudiod's
+    /// "ducked with a combined volume scalar of 1.000000" log. No-op where unsupported.
+    func optOutOfDucking() {
+        var address = AudioObjectPropertyAddress(mSelector: 0x6E6F_646B /* 'nodk' */,
+                                                 mScope: kAudioObjectPropertyScopeOutput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectHasProperty(self, &address) else { return }
+        var on: UInt32 = 1
+        AudioObjectSetPropertyData(self, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &on)
+    }
+
     var isBluetooth: Bool {
         let transport = (try? getProperty(kAudioDevicePropertyTransportType, default: UInt32(0))) ?? 0
         return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
