@@ -5,6 +5,21 @@ import ServiceManagement
 struct AppSettings: Codable, Equatable {
     var volume: Float = 1
     var muted = false
+    var boost: Float = 1
+    var deviceUID: String?
+
+    static let boostLevels: [Float] = [1, 2, 3, 4]
+}
+
+extension AppSettings {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        volume = try values.decodeIfPresent(Float.self, forKey: .volume) ?? 1
+        muted = try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        let savedBoost = try values.decodeIfPresent(Float.self, forKey: .boost) ?? 1
+        boost = Self.boostLevels.contains(savedBoost) ? savedBoost : 1
+        deviceUID = try values.decodeIfPresent(String.self, forKey: .deviceUID)
+    }
 }
 
 @Observable @MainActor
@@ -12,6 +27,8 @@ final class MixerStore {
     private let monitor = AudioProcessMonitor()
     private let engine = AudioEngine()
     private let output = OutputDevice()
+    private let outputDevices = OutputDevices()
+    let bluetooth = BluetoothDevices()
     private static let settingsKey = "appSettings"
     private static let playingKey = "showOnlyPlaying"
 
@@ -22,6 +39,8 @@ final class MixerStore {
 
     private(set) var errors: [String: String] = [:]
     private(set) var deviceName = ""
+    private(set) var outputs: [AudioOutput] = []
+    private(set) var defaultUID: String?
     private(set) var systemVolume: Float = 1
     private(set) var systemMuted = false
     private(set) var canSetVolume = false
@@ -43,6 +62,8 @@ final class MixerStore {
             self.errors = self.engine.errors
         }
         output.onChange = { [weak self] in self?.syncOutput() }
+        outputDevices.onChange = { [weak self] in self?.syncDevices() }
+        syncDevices()
         syncOutput()
         syncApps()
         refreshLoginStatus()
@@ -84,6 +105,19 @@ final class MixerStore {
         update(app, value)
     }
 
+    func setBoost(_ boost: Float, for app: AudioApp) {
+        guard AppSettings.boostLevels.contains(boost) else { return }
+        var value = settings(for: app)
+        value.boost = boost
+        update(app, value)
+    }
+
+    func setDevice(_ uid: String?, for app: AudioApp) {
+        var value = settings(for: app)
+        value.deviceUID = uid
+        update(app, value)
+    }
+
     func reset(_ app: AudioApp) {
         update(app, AppSettings())
     }
@@ -101,7 +135,8 @@ final class MixerStore {
 
     private func apply(_ value: AppSettings, to app: AudioApp) {
         engine.apply(key: app.id, processObjectIDs: app.processObjectIDs,
-                     volume: value.volume, muted: value.muted)
+                     volume: value.volume, muted: value.muted,
+                     boost: value.boost, deviceUID: value.deviceUID)
     }
 
     private func syncApps() {
@@ -132,6 +167,15 @@ final class MixerStore {
         }
     }
 
+    private func syncDevices() {
+        outputs = outputDevices.devices
+        defaultUID = outputDevices.defaultUID
+    }
+
+    func setDefaultOutput(_ uid: String) {
+        outputDevices.setDefault(uid: uid)
+    }
+
     private func syncOutput() {
         deviceName = output.name
         systemVolume = output.volume
@@ -157,6 +201,7 @@ final class MixerStore {
 
     /// Called when the menu opens: picks up a permission granted in System Settings meanwhile.
     func menuOpened() {
+        bluetooth.refresh()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }
     }
@@ -183,6 +228,7 @@ final class MixerStore {
 
     func shutdown() {
         monitor.stop()
+        outputDevices.onChange = nil
         output.onChange = nil
         engine.onChange = nil
         engine.removeAll()

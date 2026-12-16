@@ -73,7 +73,7 @@ final class ProcessTap {
     }
 
     /// True once the device has called the IO block at least once.
-    var isRunning: Bool { callbacks.pointee > 0 }
+    var isRunning: Bool { queue.sync { callbacks.pointee > 0 } }
 
     func setGain(_ gain: Float) {
         // Serialize the write with callbacks without locking or dispatching from the IO block.
@@ -159,7 +159,7 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
            let left, let right, let mono = outLeft {
             let frames = min(left.frames, right.frames, mono.frames)
             vDSP_vadd(left.data, left.stride, right.data, right.stride, mono.data, mono.stride, vDSP_Length(frames))
-            mono.copy(from: mono, start: start * 0.5, end: end * 0.5)
+            mono.copy(from: mono, start: start, end: end, scale: 0.5)
         } else {
             if let left { outLeft?.copy(from: left, start: start, end: end) }
             if let right { outRight?.copy(from: right, start: start, end: end) }
@@ -173,15 +173,34 @@ private struct Channel {
     let stride: Int
     let frames: Int
 
-    func copy(from source: Channel, start: Float, end: Float) {
+    func copy(from source: Channel, start: Float, end: Float, scale: Float = 1) {
         let length = vDSP_Length(min(source.frames, frames))
         if start == end {
-            var gain = end
+            var gain = end * scale
             vDSP_vsmul(source.data, source.stride, &gain, data, stride, length)
         } else {
-            var step = (end - start) / Float(length)
-            var gain = start + step
+            var step = (end - start) * scale / Float(length)
+            var gain = start * scale + step
             vDSP_vrampmul(source.data, source.stride, &gain, &step, data, stride, length)
+        }
+        // Check both ends of the ramp, before accounting for mono averaging.
+        if start > 1 || end > 1 { limit(length) }
+    }
+
+    private func limit(_ length: vDSP_Length) {
+        let knee: Float = 0.95
+        let headroom = 1 - knee
+        var peak: Float = 0
+        vDSP_maxmgv(data, stride, &peak, length)
+        guard peak > knee else { return }
+        for frame in 0..<Int(length) {
+            let index = frame * stride
+            let sample = data[index]
+            let excess = abs(sample) - knee
+            if excess > 0 {
+                let magnitude = 1 - headroom * headroom / (headroom + excess)
+                data[index] = copysignf(magnitude, sample)
+            }
         }
     }
 

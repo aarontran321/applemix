@@ -7,13 +7,11 @@ struct MixerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(store.deviceName)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .help(store.deviceName)
+                OutputMenu(store: store)
                 VolumeControl(name: "System", volume: store.systemVolume, muted: store.systemMuted,
                               setVolume: store.setSystemVolume, toggleMute: store.toggleSystemMute)
                     .disabled(!store.canSetVolume)
+                BluetoothSection(bluetooth: store.bluetooth)
             }
             Divider()
             if store.permissionNeeded {
@@ -32,6 +30,8 @@ struct MixerView: View {
         .padding(14)
         .frame(width: 310)
         .onAppear(perform: store.menuOpened)
+        .onChange(of: store.outputs) { store.bluetooth.refresh() }
+        .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }
     }
 
     @ViewBuilder private var appList: some View {
@@ -92,16 +92,35 @@ private struct AppRow: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .help("Reset to 100% and unmute")
-                        .accessibilityLabel("Reset \(app.name) volume and unmute")
+                        .help("Reset to 100%, unmute, remove boost, and use system default")
+                        .accessibilityLabel("Reset \(app.name) volume, mute, boost, and output")
                     }
+                    boostButton(settings.boost)
+                    OutputMenu(store: store, app: app)
+                        .frame(width: 22, height: 20)
                 }
-                VolumeControl(name: app.name, volume: settings.volume, muted: settings.muted,
+                VolumeControl(name: app.name, volume: settings.volume, muted: settings.muted, boost: settings.boost,
                               setVolume: { store.setVolume($0, for: app) },
                               toggleMute: { store.toggleMute(app) })
             }
         }
         .opacity(settings.muted ? 0.6 : 1)
+    }
+
+    private func boostButton(_ boost: Float) -> some View {
+        let color = boost > 1 ? Color.orange : Color.secondary
+        let next = AppSettings.boostLevels.first { $0 > boost } ?? 1
+        return Button { store.setBoost(next, for: app) } label: {
+            Text("\(Int(boost))×")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(color)
+                .frame(width: 30, height: 17)
+                .background(color.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Set volume boost to \(Int(next))×")
+        .accessibilityLabel("\(app.name) volume boost")
+        .accessibilityValue("\(Int(boost)) times")
     }
 
     private static let icons: NSCache<NSString, NSImage> = {
@@ -127,11 +146,13 @@ private struct VolumeControl: View {
     let name: String
     let volume: Float
     let muted: Bool
+    var boost: Float = 1
     let setVolume: (Float) -> Void
     let toggleMute: () -> Void
 
     var body: some View {
         let percentage = volume.formatted(.percent.precision(.fractionLength(0)))
+        let level = boost > 1 ? "\(percentage) ×\(Int(boost))" : percentage
         HStack(spacing: 6) {
             Button(action: toggleMute) {
                 Image(systemName: MixerStore.speakerSymbol(volume: volume, muted: muted))
@@ -144,11 +165,12 @@ private struct VolumeControl: View {
             Slider(value: Binding(get: { volume }, set: { setVolume($0) }), in: 0...1)
                 .controlSize(.small)
                 .accessibilityLabel("\(name) volume")
-                .accessibilityValue(percentage)
-            Text(percentage)
+                .accessibilityValue(level)
+            Text(level)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 38, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: boost > 1 ? 58 : 38, alignment: .trailing)
                 .accessibilityHidden(true)
         }
     }

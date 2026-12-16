@@ -7,67 +7,72 @@ final class AudioEngine {
     private struct Mix {
         let processes: Set<AudioObjectID>
         let gain: Float
+        let deviceUID: String?
+        var deviceName: String?
+        var output = AudioObjectID(kAudioObjectUnknown)
     }
 
     private var mixes: [String: Mix] = [:]
     private var taps: [String: ProcessTap] = [:]
-    private var deviceListener: AudioListener?
-    /// Bluetooth outputs change rate when a call starts or ends (A2DP ↔ hands-free); a running
-    /// aggregate can't follow that and goes silent, so every route is rebuilt at the new rate.
-    private var rateListener: AudioListener?
-    private var output = AudioObjectID(kAudioObjectUnknown)
+    private let outputs = OutputDevices()
+    private var rateListeners: [AudioObjectID: (listener: AudioListener, rate: Double)] = [:]
     private(set) var errors: [String: String] = [:]
     var onChange: (() -> Void)?
 
     init() {
-        deviceListener = AudioListener(.systemAudio, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
-            self?.outputChanged()
-        }
-        output = .defaultOutput
-        watchRate()
+        outputs.onChange = { [weak self] in self?.outputsChanged() }
     }
 
-    private func watchRate() {
-        rateListener = AudioListener(output, kAudioDevicePropertyNominalSampleRate) { [weak self] in
-            self?.rebuildAll()
-        }
-    }
-
-    private func rebuildAll() {
-        taps.removeAll()
-        let oldErrors = errors
-        for (key, mix) in mixes { start(key: key, mix: mix) }
-        if errors != oldErrors { onChange?() }
-    }
-
-    func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool) {
-        guard !processObjectIDs.isEmpty, muted || volume < 1 else {
+    func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
+               boost: Float, deviceUID: String?) {
+        guard !processObjectIDs.isEmpty, muted || volume < 1 || boost != 1 || deviceUID != nil else {
             remove(key: key)
             return
         }
-        let value = muted ? 0 : max(0, volume)
-        let mix = Mix(processes: Set(processObjectIDs), gain: value * value)
-        let previous = mixes.updateValue(mix, forKey: key)
-        if let previous, previous.processes == mix.processes, let tap = taps[key] {
-            if previous.gain != mix.gain { tap.setGain(mix.gain) }
-            return
-        }
-        // Build the replacement before releasing the old chain so the app never
-        // briefly plays at full volume while its process set changes (e.g. a new browser helper).
-        let old = taps.removeValue(forKey: key)
+        let value = min(1, max(0, volume))
+        let mix = Mix(processes: Set(processObjectIDs), gain: muted ? 0 : value * value * boost,
+                      deviceUID: deviceUID)
         let oldError = errors[key]
-        withExtendedLifetime(old) { start(key: key, mix: mix) }
+        route(key: key, mix: mix)
         if errors[key] != oldError { onChange?() }
     }
 
+    private func route(key: String, mix: Mix, rebuild: Bool = false) {
+        var mix = mix
+        let selected = outputs.devices.first { $0.uid == mix.deviceUID }
+        mix.output = selected?.id ?? outputs.defaultID
+        var warning: String?
+        if let uid = mix.deviceUID {
+            if let selected {
+                mix.deviceName = selected.name
+            } else {
+                if mixes[key]?.deviceUID == uid { mix.deviceName = mixes[key]?.deviceName }
+                let fallback = outputs.devices.first { $0.id == mix.output }?.name ?? "System Output"
+                warning = "\(mix.deviceName ?? "Selected output") isn't connected — using \(fallback)"
+            }
+        }
+        let previous = mixes.updateValue(mix, forKey: key)
+        if previous?.output != mix.output { syncRateListeners() }
+        if !rebuild, let previous, previous.processes == mix.processes, previous.output == mix.output,
+           let tap = taps[key] {
+            if previous.gain != mix.gain { tap.setGain(mix.gain) }
+            errors[key] = warning
+            return
+        }
+        // Keep the old tap muting the app until its replacement starts.
+        let old = taps.removeValue(forKey: key)
+        withExtendedLifetime(old) { start(key: key, mix: mix, warning: warning) }
+    }
+
     func remove(key: String) {
-        mixes[key] = nil
+        if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
         if errors.removeValue(forKey: key) != nil { onChange?() }
     }
 
     func removeAll() {
         mixes.removeAll()
+        rateListeners.removeAll()
         taps.removeAll()
         if !errors.isEmpty {
             errors.removeAll()
@@ -75,17 +80,39 @@ final class AudioEngine {
         }
     }
 
-    private func outputChanged() {
-        let device = AudioObjectID.defaultOutput
-        guard device != output else { return }
-        output = device
-        watchRate()
-        rebuildAll()
+    private func outputsChanged() {
+        let oldErrors = errors
+        for (key, mix) in mixes { route(key: key, mix: mix) }
+        if errors != oldErrors { onChange?() }
+    }
+
+    private func syncRateListeners() {
+        let used = Set(mixes.values.map(\.output))
+        rateListeners = rateListeners.filter { used.contains($0.key) }
+        for id in used where id != kAudioObjectUnknown && rateListeners[id] == nil {
+            if let listener = AudioListener(id, kAudioDevicePropertyNominalSampleRate, onChange: { [weak self] in
+                self?.rateChanged(on: id)
+            }) {
+                let rate = try? id.getProperty(kAudioDevicePropertyNominalSampleRate, default: 0.0)
+                rateListeners[id] = (listener, rate ?? 0)
+            }
+        }
+    }
+
+    // A running aggregate can't follow a rate change (e.g. Bluetooth switching to hands-free).
+    private func rateChanged(on id: AudioObjectID) {
+        guard let previous = rateListeners[id],
+              let rate = try? id.getProperty(kAudioDevicePropertyNominalSampleRate, default: 0.0),
+              rate > 0, rate != previous.rate else { return }
+        rateListeners[id]?.rate = rate
+        let oldErrors = errors
+        for (key, mix) in mixes where mix.output == id { route(key: key, mix: mix, rebuild: true) }
+        if errors != oldErrors { onChange?() }
     }
 
     private var requestingPermission = false
 
-    private func start(key: String, mix: Mix) {
+    private func start(key: String, mix: Mix, warning: String?) {
         // Without permission a tap delivers silence while still muting the app, so never
         // create one until access is confirmed.
         switch AudioPermission.status {
@@ -100,9 +127,9 @@ final class AudioEngine {
             return
         }
         do {
-            let tap = try ProcessTap(processes: mix.processes, output: output, gain: mix.gain)
+            let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain)
             taps[key] = tap
-            errors[key] = nil
+            errors[key] = warning
             verify(key: key, tap: tap)
         } catch {
             errors[key] = error.localizedDescription
@@ -143,7 +170,7 @@ final class AudioEngine {
     /// Re-attempt routes that failed (e.g. after the user enables permission in System Settings).
     func retryFailed() {
         let oldErrors = errors
-        for (key, mix) in mixes where taps[key] == nil { start(key: key, mix: mix) }
+        for (key, mix) in mixes where taps[key] == nil { route(key: key, mix: mix) }
         if errors != oldErrors { onChange?() }
     }
 }
