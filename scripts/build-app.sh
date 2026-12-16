@@ -1,0 +1,24 @@
+#!/bin/zsh
+# Builds AppleMix.app into ./build. Usage: scripts/build-app.sh [--install]
+set -euo pipefail
+cd "${0:A:h}/.."
+# Universal (Apple silicon + Intel) build; products land in .build/apple/Products/Release.
+swift build -c release --arch arm64 --arch x86_64
+BIN=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/AppleMix
+APP=build/AppleMix.app
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/AppleMix"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+strip -x "$APP/Contents/MacOS/AppleMix" 2>/dev/null || true
+# Sign with a stable identity when available: macOS ties the System Audio Recording permission to the
+# signature, and an ad-hoc signature changes every build (re-prompting each time). Override with SIGN_ID.
+SIGN_ID=${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/{print $2; exit}')}
+codesign --force --sign "${SIGN_ID:--}" --options runtime "$APP"
+echo "Signed with: ${SIGN_ID:-ad-hoc}"
+echo "Built $APP ($(du -sh "$APP" | cut -f1))"
+if [[ "${1:-}" == "--install" ]]; then
+  pkill -x AppleMix 2>/dev/null || true
+  rm -rf /Applications/AppleMix.app && cp -R "$APP" /Applications/
+  open /Applications/AppleMix.app
+  echo "Installed to /Applications"
+fi

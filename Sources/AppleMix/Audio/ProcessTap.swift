@@ -1,0 +1,205 @@
+import Accelerate
+import CoreAudio
+import Foundation
+
+/// One private tap and its output route. The IO block never captures the owner,
+/// so dropping the last reference also tears down a partially started chain.
+@MainActor
+final class ProcessTap {
+    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
+    private var ioProc: AudioDeviceIOProcID?
+    private let queue = DispatchQueue(label: "AppleMix.ProcessTap", qos: .userInteractive)
+    private let target = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+    private let current = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+    /// Incremented by the IO callback; lets the engine verify the route is actually running.
+    private let callbacks = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+
+    init(processes: Set<AudioObjectID>, output: AudioObjectID, gain: Float) throws {
+        target.initialize(to: gain)
+        current.initialize(to: gain)
+        callbacks.initialize(to: 0)
+        guard output != kAudioObjectUnknown else { throw AudioError("No default audio output") }
+        let outputUID = try output.getString(kAudioDevicePropertyDeviceUID)
+
+        let description = CATapDescription(stereoMixdownOfProcesses: Array(processes))
+        description.uuid = UUID()
+        description.isPrivate = true
+        description.muteBehavior = .mutedWhenTapped
+        try checkAudio(AudioHardwareCreateProcessTap(description, &tapID),
+                       "Could not tap audio. Check System Audio Recording permission")
+
+        let tapUID = try tapID.getString(kAudioTapPropertyUID)
+        let format = try tapID.getProperty(kAudioTapPropertyFormat, default: AudioStreamBasicDescription())
+        guard format.mFormatID == kAudioFormatLinearPCM,
+              format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+              format.mFormatFlags & kAudioFormatFlagIsBigEndian == 0,
+              format.mBitsPerChannel == 32, format.mChannelsPerFrame > 0 else {
+            throw AudioError("Unsupported audio tap format")
+        }
+
+        // Tap drift compensation must be off when the tap and the output share a clock: on
+        // Bluetooth both follow the BT clock, and compensating against the ~50 ppm offset makes the
+        // HAL insert/drop samples periodically (audible crackle). Wired/USB outputs keep it on.
+        let configuration: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "AppleMix",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: 1,
+            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceClockDeviceKey: outputUID,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+            kAudioAggregateDeviceTapListKey: [[
+                kAudioSubTapUIDKey: tapUID,
+                kAudioSubTapDriftCompensationKey: output.isBluetooth ? 0 : 1
+            ]],
+            kAudioAggregateDeviceTapAutoStartKey: 1
+        ]
+        try checkAudio(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregateID),
+                       "Could not create audio output route")
+
+        // Route to the device's configured stereo pair (1-based; e.g. 3/4 on some interfaces).
+        // The aggregate has a single output sub-device, so its channel numbering matches.
+        let pair = (try? output.getArray(kAudioDevicePropertyPreferredChannelsForStereo,
+                                         scope: kAudioObjectPropertyScopeOutput) as [UInt32]) ?? []
+        let outLeft = pair.count == 2 && pair[0] > 0 ? Int(pair[0]) - 1 : 0
+        let outRight = pair.count == 2 && pair[1] > 0 ? Int(pair[1]) - 1 : 1
+        let block = makeIOBlock(channels: Int(format.mChannelsPerFrame), outLeft: outLeft, outRight: outRight,
+                                current: current, target: target, callbacks: callbacks)
+        try checkAudio(AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, queue, block),
+                       "Could not register audio callback")
+        guard let ioProc else { throw AudioError("Missing audio callback") }
+        disableHardwareInputs(ioProc)
+        try checkAudio(AudioDeviceStart(aggregateID, ioProc), "Could not start audio output")
+    }
+
+    /// True once the device has called the IO block at least once.
+    var isRunning: Bool { callbacks.pointee > 0 }
+
+    func setGain(_ gain: Float) {
+        // Serialize the write with callbacks without locking or dispatching from the IO block.
+        queue.sync { target.pointee = gain }
+    }
+
+    /// The output device's own input streams (e.g. a USB interface's mic) are part of the aggregate.
+    /// Mark them unused so they're never powered on: otherwise macOS treats the route as microphone
+    /// use. Only the trailing input stream(s), the tap, stay on. Failure is harmless.
+    private func disableHardwareInputs(_ proc: AudioDeviceIOProcID) {
+        let streams: [AudioObjectID] = (try? aggregateID.getArray(kAudioDevicePropertyStreams,
+                                                                 scope: kAudioObjectPropertyScopeInput)) ?? []
+        guard streams.count > 1 else { return }
+        // AudioHardwareIOProcStreamUsage: { void *mIOProc; UInt32 mNumberStreams; UInt32 mStreamIsOn[]; }
+        let header = MemoryLayout<UnsafeMutableRawPointer>.size + MemoryLayout<UInt32>.size
+        let size = header + streams.count * MemoryLayout<UInt32>.size
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<UnsafeMutableRawPointer>.alignment)
+        defer { raw.deallocate() }
+        raw.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        raw.storeBytes(of: UInt32(streams.count), toByteOffset: MemoryLayout<UnsafeMutableRawPointer>.size, as: UInt32.self)
+        for index in streams.indices {
+            let isTap: UInt32 = index == streams.count - 1 ? 1 : 0
+            raw.storeBytes(of: isTap, toByteOffset: header + index * MemoryLayout<UInt32>.size, as: UInt32.self)
+        }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyIOProcStreamUsage,
+                                                 mScope: kAudioObjectPropertyScopeInput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        AudioObjectSetPropertyData(aggregateID, &address, 0, nil, UInt32(size), raw)
+    }
+
+    deinit {
+        if let ioProc {
+            AudioDeviceStop(aggregateID, ioProc)
+            AudioDeviceDestroyIOProcID(aggregateID, ioProc)
+        }
+        if aggregateID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregateID) }
+        if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
+        current.deallocate()
+        target.deallocate()
+        callbacks.deallocate()
+    }
+}
+
+extension AudioObjectID {
+    var isBluetooth: Bool {
+        let transport = (try? getProperty(kAudioDevicePropertyTransportType, default: UInt32(0))) ?? 0
+        return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+}
+
+// Construct the callback outside MainActor isolation. Only scalar values and raw pointers
+// cross into the realtime context: no allocation, locks or Objective-C in the IO block.
+private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIndex: Int,
+                         current: UnsafeMutablePointer<Float>,
+                         target: UnsafeMutablePointer<Float>,
+                         callbacks: UnsafeMutablePointer<UInt32>) -> AudioDeviceIOBlock {
+    { _, input, _, output, _ in
+        callbacks.pointee &+= 1
+        let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let outputs = UnsafeMutableAudioBufferListPointer(output)
+        let start = current.pointee
+        let end = target.pointee
+        current.pointee = end
+
+        for index in 0..<outputs.count {
+            let buffer = outputs[index]
+            if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+        }
+        if start == 0 && end == 0 { return }
+
+        // A duplex sub-device may expose inputs before the tap. Use only the trailing
+        // tap channels, and route them to the device's stereo pair.
+        var total = 0
+        for index in 0..<inputs.count where inputs[index].mData != nil { total += Int(inputs[index].mNumberChannels) }
+        let count = min(channels, total)
+        guard count > 0 else { return }
+        let left = Channel(inputs, total - count)
+        let right = count == 1 ? left : Channel(inputs, total - count + 1)
+        // Fall back to the first pair if the preferred channels aren't present in this buffer list.
+        let outLeft = Channel(outputs, leftIndex) ?? Channel(outputs, 0)
+        let outRight = Channel(outputs, rightIndex) ?? Channel(outputs, 1)
+        if outputs.count == 1, outputs[0].mNumberChannels == 1, count == 2,
+           let left, let right, let mono = outLeft {
+            let frames = min(left.frames, right.frames, mono.frames)
+            vDSP_vadd(left.data, left.stride, right.data, right.stride, mono.data, mono.stride, vDSP_Length(frames))
+            mono.copy(from: mono, start: start * 0.5, end: end * 0.5)
+        } else {
+            if let left { outLeft?.copy(from: left, start: start, end: end) }
+            if let right { outRight?.copy(from: right, start: start, end: end) }
+        }
+    }
+}
+
+/// A strided view of a single Float32 channel, independent of how buffers are grouped.
+private struct Channel {
+    let data: UnsafeMutablePointer<Float>
+    let stride: Int
+    let frames: Int
+
+    func copy(from source: Channel, start: Float, end: Float) {
+        let length = vDSP_Length(min(source.frames, frames))
+        if start == end {
+            var gain = end
+            vDSP_vsmul(source.data, source.stride, &gain, data, stride, length)
+        } else {
+            var step = (end - start) / Float(length)
+            var gain = start + step
+            vDSP_vrampmul(source.data, source.stride, &gain, &step, data, stride, length)
+        }
+    }
+
+    init?(_ buffers: UnsafeMutableAudioBufferListPointer, _ index: Int) {
+        var offset = index
+        for i in 0..<buffers.count {
+            let buffer = buffers[i]
+            let width = Int(buffer.mNumberChannels)
+            if offset >= width {
+                offset -= width
+                continue
+            }
+            frames = width > 0 ? Int(buffer.mDataByteSize) / MemoryLayout<Float>.stride / width : 0
+            guard frames > 0, let base = buffer.mData else { return nil }
+            data = base.assumingMemoryBound(to: Float.self) + offset
+            stride = width
+            return
+        }
+        return nil
+    }
+}

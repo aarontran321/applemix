@@ -1,0 +1,139 @@
+# AppleMix — architecture
+
+A menu bar per-app volume mixer for macOS 14.4+. No kernel extension, no virtual audio driver:
+it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTap` + `CATapDescription`).
+
+## How per-app volume works
+
+For an app whose volume is 100% and not muted, AppleMix does **nothing** (zero CPU, zero latency).
+
+When the user lowers (or mutes) an app:
+
+1. Create a process tap on that app's audio process objects with `muteBehavior = .mutedWhenTapped`.
+   While we read the tap, the app's original output is silenced by the system.
+2. Create a **private** aggregate device (`kAudioAggregateDeviceIsPrivateKey = 1`) whose main
+   sub-device is the current default output device and whose tap list contains the tap
+   (`kAudioAggregateDeviceTapListKey`, `kAudioSubTapDriftCompensationKey = 1`,
+   `kAudioAggregateDeviceTapAutoStartKey = 1`).
+3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`) on the aggregate device that copies the tap's
+   input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
+   then `AudioDeviceStart`.
+4. Returning to 100% (and unmuted) tears the whole chain down again.
+
+Mute uses the same chain with gain 0 (simple, and avoids a second code path).
+
+When the default output device changes (headphones plugged in, AirPods connect), every active chain is rebuilt
+against the new device. When an app quits, its chain is destroyed. On app quit, everything is destroyed
+(taps are owned by our process, so the system also cleans them up if we crash).
+
+Permission: a tap created without "System Audio Recording" permission is created fine but delivers
+silence, and with `.mutedWhenTapped` would silence the app. So `AudioPermission` preflights TCC
+(`kTCCServiceAudioCapture`, SPI resolved with `dlsym`) and the engine creates no tap until it is granted;
+it requests the prompt on first use and retries failed routes whenever the menu opens.
+
+## Grouping processes into apps
+
+Core Audio reports **process objects** (`kAudioHardwarePropertyProcessObjectList`), often helpers:
+Chrome plays audio from `Google Chrome Helper`, Safari from `com.apple.WebKit.GPU`. We attribute each process
+to the user-facing app that is *responsible* for it:
+
+1. `responsibility_get_pid_responsible_for_pid` (resolved with `dlsym`, optional) → owning app pid.
+2. Fallback: walk parent pids (`proc_pidinfo` / `sysctl KERN_PROC_PID`) until a pid that
+   `NSRunningApplication` reports with `.regular` activation policy.
+3. Fallback: bundle ID prefix match (`com.google.Chrome.helper` → `com.google.Chrome`).
+4. Otherwise show the process under its own name.
+
+Our own process is always excluded. System daemons with no `.regular` owner are hidden.
+
+Per-app granularity is the limit: YouTube in Chrome and Spotify are separate (good), but two Chrome tabs share one slider.
+
+## Module ownership and contracts
+
+```
+Sources/AppleMix/
+  App/AppleMixApp.swift          @main, MenuBarExtra(.window), lifecycle      (lead)
+  Audio/CoreAudioUtils.swift     typed AudioObject property get/set helpers    (Engine worker)
+  Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain    (Engine worker)
+  Audio/AudioEngine.swift        key → ProcessTap registry, device-change rebuild (Engine worker)
+  Audio/OutputDevice.swift       default output device name + system volume    (Engine worker)
+  Audio/AudioPermission.swift    TCC preflight/request for audio capture       (lead)
+  Audio/AudioProcessMonitor.swift discovery + grouping of process objects      (UI worker)
+  Model/MixerStore.swift         observable state, persistence, glue           (UI worker)
+  UI/*.swift                     SwiftUI menu content                           (UI worker)
+```
+
+### Engine API (Audio/AudioEngine.swift, Audio/OutputDevice.swift)
+
+```swift
+import CoreAudio
+
+@MainActor
+final class AudioEngine {
+    init()
+    /// Apply a volume to an app. `volume` is 0...1 linear UI value (engine maps it to a perceptual gain curve).
+    /// volume >= 1 && !muted → chain is torn down (passthrough). Otherwise a chain exists with that gain.
+    /// Calling repeatedly with the same processObjectIDs only updates gain (no rebuild, glitch free).
+    /// A different processObjectIDs set rebuilds the tap.
+    func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool)
+    /// Tear down the chain for this key, if any.
+    func remove(key: String)
+    func removeAll()
+    /// Last error per key (e.g. permission denied), for display. Nil when healthy.
+    private(set) var errors: [String: String]   // observed via onChange
+    var onChange: (() -> Void)?
+}
+
+@MainActor
+final class OutputDevice {
+    init()
+    var name: String { get }        // default output device name, e.g. "MacBook Pro Speakers"
+    var volume: Float { get set }   // 0...1 system volume of default device (virtual main volume)
+    var muted: Bool { get set }
+    var canSetVolume: Bool { get }
+    var onChange: (() -> Void)?     // fires on device switch or external volume change
+}
+```
+
+### Discovery API (Audio/AudioProcessMonitor.swift)
+
+```swift
+struct AudioApp: Identifiable, Equatable {
+    let id: String                  // bundle ID of the owning app, or "pid:<n>"
+    let name: String
+    let pid: pid_t                  // owning app pid (for icon)
+    var processObjectIDs: [AudioObjectID]
+    var isPlaying: Bool             // any process has kAudioProcessPropertyIsRunningOutput
+}
+
+@MainActor
+final class AudioProcessMonitor {
+    init()
+    private(set) var apps: [AudioApp]
+    var onChange: (() -> Void)?     // listener-driven (process list + per-process running-output), no polling
+}
+```
+
+## Lightweight rules
+
+- No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
+- No audio work while the menu is closed except for apps the user has turned down.
+- Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain from a raw pointer.
+- Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
+
+## Hard-won details (verified on device)
+
+- **Permission is per code signature.** Without a valid System Audio Recording grant, a tap is *not* refused:
+  it delivers audio attenuated by ~30 dB, while `.mutedWhenTapped` still mutes the app, so "any volume
+  below 100% is silent". Ad-hoc signatures change every build, which silently invalidates the grant.
+  `scripts/build-app.sh` therefore signs with the first Apple Development / Developer ID identity it finds.
+- **A grant applies to processes launched after it.** Taps created before the grant stay attenuated, so the
+  app relaunches itself once when permission is first granted.
+- **Bluetooth:** tap drift compensation is off for Bluetooth outputs (tap and output share the BT clock;
+  compensation causes periodic crackle). When the output's nominal sample rate changes (A2DP ↔ hands-free
+  as a call starts/ends) every route is rebuilt, because a running aggregate can't follow a rate change.
+- **Hardware inputs** of the output device are marked unused (`kAudioDevicePropertyIOProcStreamUsage`) so the
+  route never counts as microphone use.
+- **Calls:** FaceTime/Phone audio is played by `avconferenced`, which is attributed to whichever call app is
+  running. Tapping a call can affect echo cancellation on speakers; with headphones it is fine.
+- A process tap can't observe audio that another process re-plays from a tap (feedback protection), so
+  verify routes by measuring inside the IO callback, not by tapping AppleMix itself.
