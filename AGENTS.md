@@ -23,7 +23,7 @@ open build/AppleMix.app
 
 | Path | Role |
 |---|---|
-| `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter). Realtime code: no allocations/locks in the IO block. |
+| `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter). Realtime code: no allocations/locks in the IO block. While the menu is open the block also stores that tap's pre-gain peak for the row meter. |
 | `Audio/AudioEngine.swift` | key → route registry; warm unity routes for playing apps (seamless sliders), released 30 s after playback stops; rebuild on device/rate change; permission gating; watchdog. |
 | `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime/Phone). |
 | `Audio/OutputDevice(s).swift` | Default output volume/mute; output device list and switching. |
@@ -54,6 +54,6 @@ Gotchas:
 
 ## Conventions
 
-- No polling timers: everything is driven by Core Audio listeners / NSWorkspace notifications.
+- No polling while the menu is closed. The one exception is the row peak meter, which reads existing routes only while the menu is open and never starts a tap.
 - Keep it light: ~17 MB footprint, 0% CPU idle, no work for apps that aren't playing.
 - Don't commit `build/`, `.build/`.

@@ -14,6 +14,8 @@ final class AudioEngine {
 
     private var mixes: [String: Mix] = [:]
     private var taps: [String: ProcessTap] = [:]
+    /// True only while the menu is open. Existing routes publish peaks; nothing is tapped for this.
+    private var metering = false
     private let outputs = OutputDevices()
     private var rateListeners: [AudioObjectID: (listener: AudioListener, rate: Double)] = [:]
     private(set) var errors: [String: String] = [:]
@@ -161,6 +163,7 @@ final class AudioEngine {
         }
         do {
             let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain)
+            if metering { tap.setMetering(true) }
             taps[key] = tap
             errors[key] = warning
             verify(key: key, tap: tap)
@@ -198,6 +201,21 @@ final class AudioEngine {
             }
             if self.errors != oldErrors { self.onChange?() }
         }
+    }
+
+    /// Peaks for routes that already exist, keyed like `apply`. No entry means no tap.
+    /// Never creates a route: an app at 100% with no warm route stays absent.
+    func peakLevels() -> [String: Float] {
+        var levels: [String: Float] = [:]
+        levels.reserveCapacity(taps.count)
+        for (key, tap) in taps { levels[key] = tap.peakLevel }
+        return levels
+    }
+
+    /// Menu open starts peak publishing on routes already running. Menu closed stops it.
+    func setMetering(_ on: Bool) {
+        metering = on
+        for tap in taps.values { tap.setMetering(on) }
     }
 
     /// Re-attempt routes that failed (e.g. after the user enables permission in System Settings).

@@ -1,3 +1,4 @@
+import AppKit
 import ServiceManagement
 import SwiftUI
 
@@ -61,6 +62,7 @@ struct MixerView: View {
             menuFocused = true
             resetKeyboard()
         }
+        .onDisappear { store.menuClosed() }
         .onChange(of: store.outputs) { store.bluetooth.refresh() }
         .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }
         .onKeyPress(phases: [.down, .repeat]) { handleKey($0) }
@@ -477,6 +479,143 @@ private struct OthersCaption: View {
     }
 }
 
+/// Eight-segment peak meter. Draws itself, so a moving level does not rebuild the row.
+/// No route (or the menu is closed): the slot stays blank so rows still line up.
+private struct RowLevelMeter: NSViewRepresentable {
+    let store: MixerStore
+    let appID: String
+    var muted = false
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> PeakBars {
+        let view = PeakBars()
+        context.coordinator.view = view
+        context.coordinator.store = store
+        context.coordinator.appID = appID
+        context.coordinator.muted = muted
+        context.coordinator.start()
+        return view
+    }
+
+    func updateNSView(_ view: PeakBars, context: Context) {
+        context.coordinator.view = view
+        context.coordinator.store = store
+        context.coordinator.appID = appID
+        context.coordinator.muted = muted
+        context.coordinator.tick()
+    }
+
+    static func dismantleNSView(_ nsView: PeakBars, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var view: PeakBars?
+        weak var store: MixerStore?
+        var appID = ""
+        var muted = false
+        private var timer: Timer?
+
+        func start() {
+            guard timer == nil else { return }
+            let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            timer.tolerance = 1.0 / 60.0
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+            tick()
+        }
+
+        func tick() {
+            guard let view, view.window?.isVisible == true else { return }
+            view.render(level: store?.peak(for: appID), muted: muted)
+        }
+
+        func stop() {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+}
+
+/// -48, -36, -24, -18, -12, -8, -4, -1 dBFS, as linear amplitudes.
+private enum PeakScale {
+    static let thresholds: [Float] = [
+        0.003981, 0.015849, 0.063096, 0.125893, 0.251189, 0.398107, 0.630957, 0.891251
+    ]
+
+    static func litCount(_ level: Float) -> Int {
+        thresholds.reduce(0) { $0 + (level >= $1 ? 1 : 0) }
+    }
+}
+
+private final class PeakBars: NSView {
+    private var level: Float = 0
+    private var muted = false
+    private var hasRoute = false
+    private var lit = -1
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+
+    func render(level: Float?, muted: Bool) {
+        let route = level != nil
+        let count = route ? PeakScale.litCount(level ?? 0) : -1
+        guard route != hasRoute || count != lit || muted != self.muted else { return }
+        hasRoute = route
+        lit = count
+        self.level = level ?? 0
+        self.muted = muted
+        needsDisplay = true
+        setAccessibilityElement(route)
+        if route {
+            setAccessibilityLabel("Peak level")
+            let value = count <= 0 ? "Silent" : (count >= PeakScale.thresholds.count ? "Hot" : "\(count) of \(PeakScale.thresholds.count)")
+            setAccessibilityValue(value)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.clear.setFill()
+        dirtyRect.fill()
+        guard hasRoute else { return }
+        let count = PeakScale.thresholds.count
+        let barHeight: CGFloat = 2.5
+        let gap: CGFloat = 1
+        let total = CGFloat(count) * barHeight + CGFloat(count - 1) * gap
+        var y = (bounds.height - total) / 2
+        let width = min(8, bounds.width)
+        let x = (bounds.width - width) / 2
+        for index in 0..<count {
+            barColor(index, lit: level >= PeakScale.thresholds[index]).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: y, width: width, height: barHeight),
+                          xRadius: 0.5, yRadius: 0.5).fill()
+            y += barHeight + gap
+        }
+    }
+
+    private func barColor(_ index: Int, lit: Bool) -> NSColor {
+        guard lit else { return .labelColor.withAlphaComponent(0.18) }
+        if muted { return .secondaryLabelColor }
+        switch index {
+        case 7: return .systemRed
+        case 6: return .systemOrange
+        case 5: return .systemYellow
+        default: return .systemGreen
+        }
+    }
+}
+
 private struct AppRow: View {
     let app: AudioApp
     let store: MixerStore
@@ -533,6 +672,8 @@ private struct AppRow: View {
                 .accessibilityValue(levelDescription(settings))
             }
             .opacity(settings.muted ? 0.55 : 1)
+            RowLevelMeter(store: store, appID: app.id, muted: settings.muted)
+                .frame(width: 9, height: 32)
             EditablePercentage(
                 value: settings.volume,
                 buffer: percentBuffer,

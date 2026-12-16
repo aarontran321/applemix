@@ -121,7 +121,7 @@ final class AudioProcessMonitor {
 
 ## Lightweight rules
 
-- No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
+- No polling while the menu is closed. Everything else is driven by Core Audio property listeners and NSWorkspace notifications. While the menu is open, each row reads the pre-gain peak its route already computes (about 30 times a second). That read never creates a tap, and an app with no route shows no meter.
 - No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain from a raw pointer.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.

@@ -11,6 +11,7 @@ A tiny menu bar mixer for macOS: set a volume (or mute) for each app independent
 - Settings are remembered per app and re-apply automatically when that app plays again.
 - Browser helpers (Chrome, Safari/WebKit, Electron) are grouped under their app.
 - Pin silent apps to keep them settable; ignore an app to tear its tap down and restore normal output.
+- Each app row shows a peak meter while the menu is open, using the route that app already has. No route, no meter.
 - Type a percent on a row, drive the open menu with arrow keys and M, and pick an output from the row.
 
 ## Build & run
