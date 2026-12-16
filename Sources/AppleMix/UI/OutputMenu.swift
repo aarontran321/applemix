@@ -95,26 +95,43 @@ struct BluetoothStatus: View {
     }
 }
 
-/// Per-app output: follow the system default or pin a device. Renders as a submenu.
-struct AppOutputPicker: View {
+/// Per-app single-output choice as an icon button on the row (System Default or one device).
+struct AppOutputButton: View {
     let store: MixerStore
     let app: AudioApp
 
     var body: some View {
-        let uid = store.settings(for: app).deviceUID
-        let known = store.outputs.contains { $0.uid == uid }
-        Picker("Output", selection: Binding {
-            store.settings(for: app).deviceUID
-        } set: { store.setDevice($0, for: app) }) {
-            Text("System Default").tag(nil as String?)
-            if let uid, !known {
-                Text("Disconnected Output").tag(Optional(uid)).disabled(true)
+        let settings = store.settings(for: app)
+        let uid = settings.deviceUID
+        let selected = store.outputs.first { $0.uid == uid }
+        let known = selected != nil
+        Menu {
+            Picker("Output", selection: Binding {
+                store.settings(for: app).deviceUID
+            } set: { store.setDevice($0, for: app) }) {
+                Label("System Default", systemImage: "speaker.wave.2").tag(nil as String?)
+                if let uid, !known {
+                    Text("Disconnected Output").tag(Optional(uid)).disabled(true)
+                }
+                Divider()
+                ForEach(store.outputs) { output in
+                    Label(output.name, systemImage: output.symbol).tag(Optional(output.uid))
+                }
             }
-            Divider()
-            ForEach(store.outputs) { output in
-                Label(output.name, systemImage: output.symbol).tag(Optional(output.uid))
-            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Image(systemName: selected?.symbol ?? "speaker.wave.2")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(uid == nil ? AnyShapeStyle(.secondary) : (known ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange)))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
         }
-        .pickerStyle(.menu)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help(uid == nil ? "System Default" : "Plays through \(selected?.name ?? "a disconnected output")")
+        .accessibilityLabel("\(app.name) output")
+        .accessibilityValue(selected?.name ?? "System Default")
     }
 }
