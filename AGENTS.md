@@ -31,7 +31,7 @@ open build/AppleMix.app
 | `Audio/AudioPermission.swift` | TCC preflight/request (SPI via dlsym); relaunch once after grant. |
 | `Audio/CoreAudioUtils.swift` | Property helpers + `AudioListener` (C-proc listener: block listeners can't be reliably removed). |
 | `Model/MixerStore.swift` | Observable state, per-app settings persisted in UserDefaults (`appSettings` JSON). |
-| `UI/MixerView.swift` | Menu content. |
+| `UI/MixerView.swift` | Menu content. `ScrollWheelStep.swift` steps a hovered slider only. |
 
 ## Verifying audio (how to test without ears)
 

@@ -11,6 +11,19 @@ struct AppSettings: Codable, Equatable {
 
     static let boostLevels: [Float] = [1, 2, 3, 4]
 
+    /// Unmute while the slider reads 0% would stay silent. Jump to a level the user can hear.
+    static let restoredUnmuteLevel: Float = 0.5
+
+    /// True when the percent label rounds to 0. Matches `EditablePercentage` (`Int(round(volume * 100))`).
+    static func displaysAsSilent(_ volume: Float) -> Bool {
+        Int(round(volume * 100)) == 0
+    }
+
+    /// Speaker-slash state: the mute flag and a 0% slider are the same thing to the user.
+    static func showsMuted(volume: Float, muted: Bool) -> Bool {
+        muted || displaysAsSilent(volume)
+    }
+
     /// Mix controls only — pin alone still needs to persist.
     var isDefaultMix: Bool {
         volume == 1 && !muted && boost == 1 && deviceUID == nil
@@ -69,6 +82,7 @@ final class MixerStore {
     private(set) var systemVolume: Float = 1
     private(set) var systemMuted = false
     private(set) var canSetVolume = false
+    private(set) var capturePermission = AudioPermission.status
     private(set) var launchAtLogin = false
     private(set) var loginNeedsApproval = false
     private(set) var loginError: String?
@@ -91,6 +105,7 @@ final class MixerStore {
         engine.onChange = { [weak self] in
             guard let self else { return }
             self.errors = self.engine.errors
+            self.capturePermission = AudioPermission.status
         }
         output.onChange = { [weak self] in self?.syncOutput() }
         outputDevices.onChange = { [weak self] in self?.syncDevices() }
@@ -144,8 +159,7 @@ final class MixerStore {
     }
 
     static func speakerSymbol(volume: Float, muted: Bool) -> String {
-        if muted { return "speaker.slash.fill" }
-        if volume == 0 { return "speaker.fill" }
+        if AppSettings.showsMuted(volume: volume, muted: muted) { return "speaker.slash.fill" }
         if volume < 1.0 / 3 { return "speaker.wave.1.fill" }
         if volume < 2.0 / 3 { return "speaker.wave.2.fill" }
         return "speaker.wave.3.fill"
@@ -168,25 +182,38 @@ final class MixerStore {
     }
 
     func setVolume(_ volume: Float, for app: AudioApp) {
-        var value = settings(for: app)
-        value.volume = min(1, max(0, volume))
-        if value.muted && volume > 0 { value.muted = false }
-        update(app, value)
+        let previous = settings(for: app)
+        writeVolume(min(1, max(0, volume)), previous: previous, unmuteIfAudible: true, for: app)
     }
 
     func adjustVolume(step: Float, for app: AudioApp) {
-        let current = settings(for: app)
-        let next = min(1, max(0, current.volume + step))
-        var value = current
+        let previous = settings(for: app)
+        let next = min(1, max(0, previous.volume + step))
+        // A step up unmutes even when the slider is already at the top. A step down does not.
+        writeVolume(next, previous: previous, unmuteIfAudible: step > 0, for: app)
+    }
+
+    /// 0% sets mute. An audible write clears it when `unmuteIfAudible` (slider, percent, scroll).
+    private func writeVolume(_ next: Float, previous: AppSettings, unmuteIfAudible: Bool, for app: AudioApp) {
+        var value = previous
         value.volume = next
-        if step > 0 && value.muted { value.muted = false }
-        if step < 0 && !value.muted && next <= 0.001 { value.muted = true }
+        if AppSettings.displaysAsSilent(next) {
+            value.muted = true
+        } else if previous.muted && (unmuteIfAudible || next > previous.volume) {
+            value.muted = false
+        }
+        guard value != previous else { return }
         update(app, value)
     }
 
     func toggleMute(_ app: AudioApp) {
         var value = settings(for: app)
-        value.muted.toggle()
+        if AppSettings.showsMuted(volume: value.volume, muted: value.muted) {
+            if AppSettings.displaysAsSilent(value.volume) { value.volume = AppSettings.restoredUnmuteLevel }
+            value.muted = false
+        } else {
+            value.muted = true
+        }
         update(app, value)
     }
 
@@ -201,6 +228,51 @@ final class MixerStore {
         var value = settings(for: app)
         value.boost = boost
         update(app, value)
+    }
+
+    /// 1× → 2× → 3× → 4× → 1×, through the same `setBoost` path as the options menu.
+    func cycleBoost(for app: AudioApp) {
+        let levels = AppSettings.boostLevels
+        let current = settings(for: app).boost
+        let index = levels.firstIndex(of: current) ?? 0
+        setBoost(levels[(index + 1) % levels.count], for: app)
+    }
+
+    /// Bring the app forward. `activate` covers a running app; AppleScript `reopen` restores a
+    /// minimized window. A pinned app that isn't running is launched instead.
+    func open(_ app: AudioApp) {
+        let bundleID = Self.scriptableBundleID(app.id)
+        let runningByPID = app.pid > 0 ? NSRunningApplication(processIdentifier: app.pid) : nil
+        let running = runningByPID ?? bundleID.flatMap {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0).first { !$0.isTerminated }
+        }
+        if let running {
+            running.activate()
+            if let bundleID { reopen(bundleID) }
+            return
+        }
+        guard let bundleID,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    private static func scriptableBundleID(_ id: String) -> String? {
+        guard id.range(of: #"^[A-Za-z0-9][A-Za-z0-9.-]*$"#, options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
+    private func reopen(_ bundleID: String) {
+        let source = """
+        tell application id "\(bundleID)"
+            reopen
+            activate
+        end tell
+        """
+        DispatchQueue.main.async {
+            NSAppleScript(source: source)?.executeAndReturnError(nil)
+        }
     }
 
     func setDevice(_ uid: String?, for app: AudioApp) {
@@ -333,26 +405,49 @@ final class MixerStore {
     }
 
     func setSystemVolume(_ volume: Float) {
-        output.volume = volume
-        systemVolume = output.volume
-        if volume > 0 && systemMuted {
-            output.muted = false
-            systemMuted = false
-        }
+        writeSystemVolume(min(1, max(0, volume)), unmuteIfAudible: true)
     }
 
     func adjustSystemVolume(step: Float) {
         let next = min(1, max(0, systemVolume + step))
-        setSystemVolume(next)
-        if step < 0 && next <= 0.001 && !systemMuted {
-            output.muted = true
-            systemMuted = true
+        writeSystemVolume(next, unmuteIfAudible: step > 0)
+    }
+
+    /// Same mute edges as per-app volume: 0% mutes, a raise (or any audible slider write) unmutes.
+    private func writeSystemVolume(_ volume: Float, unmuteIfAudible: Bool) {
+        guard canSetVolume else { return }
+        let previousVolume = systemVolume
+        let silent = AppSettings.displaysAsSilent(volume)
+        let changesMute = silent
+            ? !systemMuted
+            : systemMuted && (unmuteIfAudible || volume > previousVolume)
+        guard abs(volume - previousVolume) > 0.000_5 || changesMute else { return }
+        output.volume = volume
+        systemVolume = output.volume
+        if AppSettings.displaysAsSilent(systemVolume) {
+            if !systemMuted {
+                output.muted = true
+                systemMuted = output.muted
+            }
+        } else if systemMuted && (unmuteIfAudible || systemVolume > previousVolume) {
+            output.muted = false
+            systemMuted = output.muted
         }
     }
 
     func toggleSystemMute() {
-        output.muted.toggle()
-        systemMuted = output.muted
+        guard canSetVolume else { return }
+        if AppSettings.showsMuted(volume: systemVolume, muted: systemMuted) {
+            if AppSettings.displaysAsSilent(systemVolume) {
+                writeSystemVolume(AppSettings.restoredUnmuteLevel, unmuteIfAudible: true)
+            } else {
+                output.muted = false
+                systemMuted = output.muted
+            }
+        } else {
+            output.muted = true
+            systemMuted = output.muted
+        }
     }
 
     func openAudioPrivacySettings() {
@@ -361,8 +456,16 @@ final class MixerStore {
         }
     }
 
+    /// Permission banner: ask for System Audio Recording without leaving the menu for Settings.
+    /// A grant relaunches (a tap created before the grant stays quiet). A denial leaves the banner up.
+    func requestAudioPermission() {
+        engine.requestCapturePermission()
+        capturePermission = AudioPermission.status
+    }
+
     /// Called when the menu opens: picks up a permission granted in System Settings meanwhile.
     func menuOpened() {
+        capturePermission = AudioPermission.status
         bluetooth.refresh()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }

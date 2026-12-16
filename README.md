@@ -11,7 +11,7 @@ A tiny menu bar mixer for macOS: set a volume (or mute) for each app independent
 - Settings are remembered per app and re-apply automatically when that app plays again.
 - Browser helpers (Chrome, Safari/WebKit, Electron) are grouped under their app.
 - Pin silent apps to keep them settable; ignore an app to tear its tap down and restore normal output.
-- Type a percent on a row, drive the open menu with arrow keys and M, and pick an output from the row.
+- Type a percent on a row, scroll the slider under the pointer, cycle boost on the row, drive the open menu with arrow keys and M, and pick an output from the row. Click an app's icon to open it.
 
 ## Build & run
 
@@ -22,7 +22,8 @@ scripts/build-app.sh --install  # copy to /Applications and launch
 
 The build is signed with your Apple Development identity if you have one, so the permission survives
 rebuilds (ad-hoc builds lose it every time). The first time you lower an app's volume, macOS asks for
-**System Audio Recording** permission; after you allow it, AppleMix relaunches itself once so it takes effect
+**System Audio Recording** permission. Grant Access on the menu banner requests that permission in place;
+after you allow it, AppleMix relaunches itself once so it takes effect
 (System Settings → Privacy & Security → Screen & System Audio Recording). AppleMix never records or
 stores audio; it only re-plays each app's sound at your chosen level.
 

@@ -200,6 +200,17 @@ final class AudioEngine {
         }
     }
 
+    /// Permission banner. Same prompt as the first route that needs a tap: undetermined shows the
+    /// system dialog; denied completes immediately and the banner keeps the Settings link.
+    func requestCapturePermission() {
+        switch AudioPermission.status {
+        case .authorized, .unavailable:
+            retryFailed()
+        case .denied, .undetermined:
+            requestPermission()
+        }
+    }
+
     /// Re-attempt routes that failed (e.g. after the user enables permission in System Settings).
     func retryFailed() {
         let oldErrors = errors

@@ -34,7 +34,7 @@ against the new device. When an app quits, its chain is destroyed. On app quit, 
 Permission: a tap created without "System Audio Recording" permission is created fine but delivers
 silence, and with `.mutedWhenTapped` would silence the app. So `AudioPermission` preflights TCC
 (`kTCCServiceAudioCapture`, SPI resolved with `dlsym`) and the engine creates no tap until it is granted;
-it requests the prompt on first use and retries failed routes whenever the menu opens.
+it requests the prompt on first use, the menu banner's Grant Access button requests it in place, and failed routes are retried whenever the menu opens.
 
 ## Grouping processes into apps
 

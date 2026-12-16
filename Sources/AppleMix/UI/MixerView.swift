@@ -31,7 +31,11 @@ struct MixerView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if store.permissionNeeded {
-                PermissionBanner(open: store.openAudioPrivacySettings)
+                PermissionBanner(
+                    denied: store.capturePermission == .denied,
+                    request: store.requestAudioPermission,
+                    open: store.openAudioPrivacySettings
+                )
             }
             HStack {
                 Text("Apps")
@@ -86,6 +90,7 @@ struct MixerView: View {
         VStack(alignment: .leading, spacing: 4) {
             DeviceMenu(store: store)
             HStack(spacing: 8) {
+                let systemMuted = AppSettings.showsMuted(volume: store.systemVolume, muted: store.systemMuted)
                 Button(action: store.toggleSystemMute) {
                     Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
                         .font(.system(size: 12))
@@ -94,11 +99,12 @@ struct MixerView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(store.systemMuted ? "Unmute" : "Mute")
-                .accessibilityLabel(store.systemMuted ? "Unmute system output" : "Mute system output")
+                .help(systemMuted ? "Unmute" : "Mute")
+                .accessibilityLabel(systemMuted ? "Unmute system output" : "Mute system output")
                 Slider(value: Binding(get: { store.systemVolume }, set: store.setSystemVolume), in: 0...1)
                     .controlSize(.small)
-                    .tint(store.systemMuted ? .gray : nil)
+                    .tint(systemMuted ? .gray : nil)
+                    .scrollWheelVolume(get: { store.systemVolume }, set: store.setSystemVolume)
                     .accessibilityLabel("System volume")
                     .accessibilityValue(percent(store.systemVolume))
                 EditablePercentage(
@@ -484,11 +490,15 @@ private struct AppRow: View {
     var focused = false
     var percentBuffer: String?
     @State private var hovering = false
+    @State private var iconHovering = false
+    @State private var pointingHand = false
 
     var body: some View {
         let settings = store.settings(for: app)
-        HStack(spacing: 6) {
-            muteButton(muted: settings.muted)
+        let muted = AppSettings.showsMuted(volume: settings.volume, muted: settings.muted)
+        HStack(spacing: 4) {
+            appIcon
+            muteControl(showMuted: muted)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     Text(app.name)
@@ -509,12 +519,6 @@ private struct AppRow: View {
                             .foregroundStyle(output == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
                             .lineLimit(1)
                     }
-                    if settings.boost > 1 {
-                        Text("×\(Int(settings.boost))")
-                            .font(.system(size: 10, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.orange)
-                            .help("Boosted \(Int(settings.boost))×")
-                    }
                     if let error = store.errors[app.id] {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 10))
@@ -524,21 +528,26 @@ private struct AppRow: View {
                     Spacer(minLength: 0)
                 }
                 Slider(value: Binding(
-                    get: { settings.volume },
+                    get: { store.settings(for: app).volume },
                     set: { store.setVolume($0, for: app) }
                 ), in: 0...1)
                 .controlSize(.small)
-                .tint(settings.muted ? .gray : nil)
+                .tint(muted ? .gray : nil)
+                .scrollWheelVolume(
+                    get: { store.settings(for: app).volume },
+                    set: { store.setVolume($0, for: app) }
+                )
                 .accessibilityLabel("\(app.name) volume")
                 .accessibilityValue(levelDescription(settings))
             }
-            .opacity(settings.muted ? 0.55 : 1)
+            .opacity(muted ? 0.55 : 1)
             EditablePercentage(
                 value: settings.volume,
                 buffer: percentBuffer,
                 focused: focused,
                 onCommit: { store.setVolume(Float($0) / 100, for: app) }
             )
+            BoostChevrons(boost: settings.boost) { store.cycleBoost(for: app) }
             AppOutputButton(store: store, app: app)
             AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
         }
@@ -550,36 +559,54 @@ private struct AppRow: View {
         .onHover { hovering = $0 }
     }
 
-    /// Clicking the icon mutes, like Control Center. A badge shows the state (always when muted, on hover otherwise).
-    private func muteButton(muted: Bool) -> some View {
-        Button { store.toggleMute(app) } label: {
+    /// The icon opens the app. Mute is the speaker button beside it.
+    private var appIcon: some View {
+        Button { store.open(app) } label: {
             Image(nsImage: Self.icon(for: app))
                 .resizable()
                 .interpolation(.high)
                 .frame(width: Layout.icon, height: Layout.icon)
-                .saturation(muted ? 0 : 1)
-                .opacity(muted ? 0.6 : dimmed ? 0.8 : 1)
-                .overlay(alignment: .bottomTrailing) {
-                    if muted || hovering || focused {
-                        Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                            .font(.system(size: 7, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 14, height: 14)
-                            .background(Circle().fill(.black.opacity(0.7)))
-                            .offset(x: 3, y: 3)
-                    }
-                }
+                .opacity(iconHovering ? 0.7 : dimmed ? 0.85 : 1)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(muted ? "Unmute \(app.name)" : "Mute \(app.name)")
-        .accessibilityLabel(muted ? "Unmute \(app.name)" : "Mute \(app.name)")
+        .onHover { inside in
+            iconHovering = inside
+            if inside, !pointingHand {
+                NSCursor.pointingHand.push()
+                pointingHand = true
+            } else if !inside, pointingHand {
+                NSCursor.pop()
+                pointingHand = false
+            }
+        }
+        .onDisappear {
+            if pointingHand {
+                NSCursor.pop()
+                pointingHand = false
+            }
+        }
+        .help("Open \(app.name)")
+        .accessibilityLabel("Open \(app.name)")
+    }
+
+    private func muteControl(showMuted: Bool) -> some View {
+        Button { store.toggleMute(app) } label: {
+            Image(systemName: showMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 16, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(showMuted ? "Unmute \(app.name)" : "Mute \(app.name)")
+        .accessibilityLabel(showMuted ? "Unmute \(app.name)" : "Mute \(app.name)")
     }
 
     private func levelDescription(_ settings: AppSettings) -> String {
         let level = percent(settings.volume)
         let boosted = settings.boost > 1 ? "\(level), boosted \(Int(settings.boost)) times" : level
-        return settings.muted ? "\(boosted), muted" : boosted
+        return AppSettings.showsMuted(volume: settings.volume, muted: settings.muted) ? "\(boosted), muted" : boosted
     }
 
     private static let icons: NSCache<NSString, NSImage> = {
@@ -610,7 +637,8 @@ private struct AppOptionsMenu: View {
 
     var body: some View {
         Menu {
-            Button(settings.muted ? "Unmute" : "Mute") { store.toggleMute(app) }
+            let showMuted = AppSettings.showsMuted(volume: settings.volume, muted: settings.muted)
+            Button(showMuted ? "Unmute" : "Mute") { store.toggleMute(app) }
             Section("Boost") {
                 Picker("Boost", selection: Binding(get: { settings.boost }, set: { store.setBoost($0, for: app) })) {
                     ForEach(AppSettings.boostLevels, id: \.self) { level in
@@ -644,16 +672,28 @@ private struct AppOptionsMenu: View {
 }
 
 private struct PermissionBanner: View {
+    let denied: Bool
+    let request: () -> Void
     let open: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Allow system audio recording to adjust app volume.")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
+                if denied {
+                    Text("Turn on Screen & System Audio Recording for AppleMix.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Grant Access", action: request)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityHint("Requests System Audio Recording permission")
                 Button("Open Privacy Settings", action: open)
                     .buttonStyle(.link)
                     .font(.callout)
@@ -662,6 +702,50 @@ private struct PermissionBanner: View {
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// Three chevrons on the row. Lit count is 0/1/2/3 for 1×/2×/3×/4×. One click cycles.
+private struct BoostChevrons: View {
+    let boost: Float
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var litCount: Int {
+        switch Int(boost.rounded()) {
+        case 2: 1
+        case 3: 2
+        case 4: 3
+        default: 0
+        }
+    }
+
+    private var label: String {
+        let level = max(1, min(4, Int(boost.rounded())))
+        return "\(level)×"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: -3) {
+                ForEach((0..<3).reversed(), id: \.self) { index in
+                    Image(systemName: "chevron.compact.up")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(index < litCount
+                                         ? AnyShapeStyle(.orange)
+                                         : AnyShapeStyle(.primary.opacity(hovering ? 0.35 : 0.18)))
+                }
+            }
+            .frame(width: 16, height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Volume boost: \(label)")
+        .accessibilityLabel("Volume boost")
+        .accessibilityValue(label)
+        .accessibilityHint("Cycles 1×, 2×, 3×, and 4×")
+        .animation(.snappy(duration: 0.15), value: litCount)
     }
 }
 
