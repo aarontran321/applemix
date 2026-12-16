@@ -7,8 +7,16 @@ struct AppSettings: Codable, Equatable {
     var muted = false
     var boost: Float = 1
     var deviceUID: String?
+    var pinned = false
 
     static let boostLevels: [Float] = [1, 2, 3, 4]
+
+    /// Mix controls only — pin alone still needs to persist.
+    var isDefaultMix: Bool {
+        volume == 1 && !muted && boost == 1 && deviceUID == nil
+    }
+
+    var shouldPersist: Bool { !isDefaultMix || pinned }
 }
 
 extension AppSettings {
@@ -19,7 +27,22 @@ extension AppSettings {
         let savedBoost = try values.decodeIfPresent(Float.self, forKey: .boost) ?? 1
         boost = Self.boostLevels.contains(savedBoost) ? savedBoost : 1
         deviceUID = try values.decodeIfPresent(String.self, forKey: .deviceUID)
+        pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     }
+}
+
+struct IgnoredAppInfo: Codable, Equatable, Identifiable {
+    var id: String { key }
+    let key: String
+    var name: String
+}
+
+/// A row in the mixer list: a live audio process group, or a pinned app that isn't producing audio.
+struct MixerRow: Identifiable, Equatable {
+    var id: String { app.id }
+    let app: AudioApp
+    /// True when this row exists only because the user pinned it (no process objects right now).
+    var isPinnedPlaceholder: Bool { app.processObjectIDs.isEmpty && !app.isPlaying }
 }
 
 @Observable @MainActor
@@ -31,8 +54,10 @@ final class MixerStore {
     let bluetooth = BluetoothDevices()
     private static let settingsKey = "appSettings"
     private static let playingKey = "showOnlyPlaying"
+    private static let ignoredKey = "ignoredApps"
 
     private var settings: [String: AppSettings] = [:]
+    private var ignored: [String: IgnoredAppInfo] = [:]
     private var sortedApps: [AudioApp] = []
     @ObservationIgnored private var recency: [String: Int] = [:]
     @ObservationIgnored private var revision = 0
@@ -54,7 +79,13 @@ final class MixerStore {
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.settingsKey),
            let saved = try? JSONDecoder().decode([String: AppSettings].self, from: data) {
-            settings = saved.filter { (0...1).contains($0.value.volume) && $0.value != AppSettings() }
+            settings = saved.filter {
+                (0...1).contains($0.value.volume) && $0.value.shouldPersist && !$0.key.hasPrefix("pid:")
+            }
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.ignoredKey),
+           let saved = try? JSONDecoder().decode([String: IgnoredAppInfo].self, from: data) {
+            ignored = saved.filter { !$0.key.hasPrefix("pid:") }
         }
         monitor.onChange = { [weak self] in self?.syncApps() }
         engine.onChange = { [weak self] in
@@ -69,8 +100,39 @@ final class MixerStore {
         refreshLoginStatus()
     }
 
-    var rows: [AudioApp] {
-        showOnlyPlaying ? sortedApps.filter(\.isPlaying) : sortedApps
+    /// Playing apps, then pinned silent ones. Ignored apps are excluded.
+    var rows: [MixerRow] {
+        var result: [MixerRow] = []
+        let live = sortedApps.filter { !isIgnored($0.id) }
+        let playing = live.filter(\.isPlaying)
+        result.append(contentsOf: playing.map { MixerRow(app: $0) })
+
+        var seen = Set(playing.map(\.id))
+        for app in live where !app.isPlaying && settings(for: app).pinned {
+            result.append(MixerRow(app: app))
+            seen.insert(app.id)
+        }
+        for (key, value) in settings where value.pinned && !seen.contains(key) && ignored[key] == nil {
+            if key.hasPrefix("pid:") { continue }
+            let name = sortedApps.first { $0.id == key }?.name
+                ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: key)
+                    .map { FileManager.default.displayName(atPath: $0.path) }
+                ?? key
+            let placeholder = AudioApp(id: key, name: name, pid: 0, processObjectIDs: [], isPlaying: false)
+            result.append(MixerRow(app: placeholder))
+            seen.insert(key)
+        }
+
+        if !showOnlyPlaying {
+            for app in live where !app.isPlaying && !settings(for: app).pinned {
+                result.append(MixerRow(app: app))
+            }
+        }
+        return result
+    }
+
+    var ignoredApps: [IgnoredAppInfo] {
+        ignored.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     var permissionNeeded: Bool {
@@ -93,15 +155,44 @@ final class MixerStore {
         settings[app.id] ?? AppSettings()
     }
 
+    func settings(forKey key: String) -> AppSettings {
+        settings[key] ?? AppSettings()
+    }
+
+    func isIgnored(_ key: String) -> Bool {
+        ignored[key] != nil
+    }
+
+    func isPinned(_ app: AudioApp) -> Bool {
+        settings(for: app).pinned
+    }
+
     func setVolume(_ volume: Float, for app: AudioApp) {
         var value = settings(for: app)
         value.volume = min(1, max(0, volume))
+        if value.muted && volume > 0 { value.muted = false }
+        update(app, value)
+    }
+
+    func adjustVolume(step: Float, for app: AudioApp) {
+        let current = settings(for: app)
+        let next = min(1, max(0, current.volume + step))
+        var value = current
+        value.volume = next
+        if step > 0 && value.muted { value.muted = false }
+        if step < 0 && !value.muted && next <= 0.001 { value.muted = true }
         update(app, value)
     }
 
     func toggleMute(_ app: AudioApp) {
         var value = settings(for: app)
         value.muted.toggle()
+        update(app, value)
+    }
+
+    func setMute(_ muted: Bool, for app: AudioApp) {
+        var value = settings(for: app)
+        value.muted = muted
         update(app, value)
     }
 
@@ -119,21 +210,78 @@ final class MixerStore {
     }
 
     func reset(_ app: AudioApp) {
-        update(app, AppSettings())
+        let pinned = settings(for: app).pinned
+        var value = AppSettings()
+        value.pinned = pinned
+        update(app, value)
+    }
+
+    func pin(_ app: AudioApp) {
+        var value = settings(for: app)
+        value.pinned = true
+        update(app, value)
+    }
+
+    func unpin(_ app: AudioApp) {
+        var value = settings(for: app)
+        value.pinned = false
+        update(app, value)
+    }
+
+    func togglePin(_ app: AudioApp) {
+        if isPinned(app) { unpin(app) } else { pin(app) }
+    }
+
+    /// Hide the app from the mixer and tear its tap down so Core Audio plays it normally again.
+    func ignore(_ app: AudioApp) {
+        guard !app.id.hasPrefix("pid:") else { return }
+        ignored[app.id] = IgnoredAppInfo(key: app.id, name: app.name)
+        persistIgnored()
+        engine.remove(key: app.id)
+        errors[app.id] = nil
+        // Keep volume settings so un-ignore restores them; drop pin since it's hidden.
+        if var value = settings[app.id] {
+            value.pinned = false
+            settings[app.id] = value.shouldPersist ? value : nil
+            persistSettings()
+        }
+        syncApps()
+    }
+
+    func unignore(_ key: String) {
+        ignored[key] = nil
+        persistIgnored()
+        syncApps()
     }
 
     private func update(_ app: AudioApp, _ value: AppSettings) {
-        guard let current = sortedApps.first(where: { $0.id == app.id }) else { return }
-        settings[app.id] = value == AppSettings() ? nil : value
-        apply(value, to: current)
-        // PIDs can be reused by unrelated processes. Never persist them across launches.
-        if !app.id.hasPrefix("pid:"),
-           let data = try? JSONEncoder().encode(settings.filter { !$0.key.hasPrefix("pid:") }) {
+        guard !isIgnored(app.id) else { return }
+        let live = sortedApps.first(where: { $0.id == app.id }) ?? app
+        settings[app.id] = value.shouldPersist ? value : nil
+        apply(value, to: live)
+        persistSettings(including: app.id)
+    }
+
+    private func persistSettings(including key: String? = nil) {
+        let persistable = settings.filter { !$0.key.hasPrefix("pid:") && $0.value.shouldPersist }
+        if let key, key.hasPrefix("pid:") { return }
+        if let data = try? JSONEncoder().encode(persistable) {
             UserDefaults.standard.set(data, forKey: Self.settingsKey)
         }
     }
 
+    private func persistIgnored() {
+        if let data = try? JSONEncoder().encode(ignored) {
+            UserDefaults.standard.set(data, forKey: Self.ignoredKey)
+        }
+    }
+
     private func apply(_ value: AppSettings, to app: AudioApp) {
+        guard !isIgnored(app.id) else {
+            engine.remove(key: app.id)
+            return
+        }
+        // Pinned silent apps stay settable in the UI but must not grow a warm route.
         engine.apply(key: app.id, processObjectIDs: app.processObjectIDs,
                      volume: value.volume, muted: value.muted,
                      boost: value.boost, deviceUID: value.deviceUID, playing: app.isPlaying)
@@ -146,17 +294,17 @@ final class MixerStore {
         for key in previous.keys where !current.contains(key) {
             engine.remove(key: key)
             recency[key] = nil
-            // An ownerless process vanishes from the list when it goes quiet; keep its
-            // setting until the process actually exits so it re-applies when it plays again.
             if key.hasPrefix("pid:"), let pid = pid_t(key.dropFirst(4)), kill(pid, 0) != 0, errno == ESRCH {
                 settings[key] = nil
             }
         }
-        // Apps discovered together share a rank. Unrelated list changes preserve the order.
         revision += 1
         for app in apps {
             if previous[app.id] != app.isPlaying { recency[app.id] = revision }
-            // Every app goes to the engine: playing apps get a warm unity route (seamless first move).
+            if isIgnored(app.id) {
+                engine.remove(key: app.id)
+                continue
+            }
             apply(settings[app.id] ?? AppSettings(), to: app)
         }
         sortedApps = apps.sorted { lhs, rhs in
@@ -187,6 +335,19 @@ final class MixerStore {
     func setSystemVolume(_ volume: Float) {
         output.volume = volume
         systemVolume = output.volume
+        if volume > 0 && systemMuted {
+            output.muted = false
+            systemMuted = false
+        }
+    }
+
+    func adjustSystemVolume(step: Float) {
+        let next = min(1, max(0, systemVolume + step))
+        setSystemVolume(next)
+        if step < 0 && next <= 0.001 && !systemMuted {
+            output.muted = true
+            systemMuted = true
+        }
     }
 
     func toggleSystemMute() {
