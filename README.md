@@ -12,6 +12,7 @@ A tiny menu bar mixer for macOS: set a volume (or mute) for each app independent
 - Browser helpers (Chrome, Safari/WebKit, Electron) are grouped under their app.
 - Pin silent apps to keep them settable; ignore an app to tear its tap down and restore normal output.
 - Type a percent on a row, drive the open menu with arrow keys and M, and pick an output from the row.
+- Each app has a 10-band EQ, off and flat until you turn it on. An unused EQ does not keep the app routed, and a silent app is not tapped.
 
 ## Build & run
 

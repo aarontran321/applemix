@@ -1,4 +1,5 @@
 import Accelerate
+import AppleMixCore
 import CoreAudio
 import Foundation
 
@@ -14,11 +15,22 @@ final class ProcessTap {
     private let current = UnsafeMutablePointer<Float>.allocate(capacity: 1)
     /// Incremented by the IO callback; lets the engine verify the route is actually running.
     private let callbacks = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    /// The IO block runs on `queue`. Coefficient swaps sync to that queue, so the callback
+    /// only ever reads a setup that is not being freed.
+    private let eqOn = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    private let eqSetup = UnsafeMutablePointer<vDSP_biquad_Setup?>.allocate(capacity: 1)
+    private let delayL = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
+    private let delayR = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
+    private var sampleRate: Double = 48_000
 
-    init(processes: Set<AudioObjectID>, output: AudioObjectID, gain: Float) throws {
+    init(processes: Set<AudioObjectID>, output: AudioObjectID, gain: Float, eq: EQSettings) throws {
         target.initialize(to: gain)
         current.initialize(to: gain)
         callbacks.initialize(to: 0)
+        eqOn.initialize(to: 0)
+        eqSetup.initialize(to: nil)
+        delayL.initialize(repeating: 0, count: EQMath.delayCapacity)
+        delayR.initialize(repeating: 0, count: EQMath.delayCapacity)
         guard output != kAudioObjectUnknown else { throw AudioError("No default audio output") }
         let outputUID = try output.getString(kAudioDevicePropertyDeviceUID)
 
@@ -37,6 +49,7 @@ final class ProcessTap {
               format.mBitsPerChannel == 32, format.mChannelsPerFrame > 0 else {
             throw AudioError("Unsupported audio tap format")
         }
+        if format.mSampleRate >= 1 { sampleRate = format.mSampleRate }
 
         // Tap drift compensation must be off when the tap and the output share a clock: on
         // Bluetooth both follow the BT clock, and compensating against the ~50 ppm offset makes the
@@ -63,8 +76,10 @@ final class ProcessTap {
                                          scope: kAudioObjectPropertyScopeOutput) as [UInt32]) ?? []
         let outLeft = pair.count == 2 && pair[0] > 0 ? Int(pair[0]) - 1 : 0
         let outRight = pair.count == 2 && pair[1] > 0 ? Int(pair[1]) - 1 : 1
+        installEQ(eq)
         let block = makeIOBlock(channels: Int(format.mChannelsPerFrame), outLeft: outLeft, outRight: outRight,
-                                current: current, target: target, callbacks: callbacks)
+                                current: current, target: target, callbacks: callbacks,
+                                eqOn: eqOn, eqSetup: eqSetup, delayL: delayL, delayR: delayR)
         try checkAudio(AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, queue, block),
                        "Could not register audio callback")
         guard let ioProc else { throw AudioError("Missing audio callback") }
@@ -82,6 +97,30 @@ final class ProcessTap {
     func setGain(_ gain: Float) {
         // Serialize the write with callbacks without locking or dispatching from the IO block.
         queue.sync { target.pointee = gain }
+    }
+
+    /// Swap the biquad the IO callback already reads. Building the setup happens here, off the callback.
+    func setEQ(_ eq: EQSettings) {
+        installEQ(eq)
+    }
+
+    private func installEQ(_ eq: EQSettings) {
+        let install = eq.affectsAudio ? EQMath.makeSetup(gains: eq.clampedBands, sampleRate: sampleRate) : nil
+        let enabled = eqOn
+        let setupPointer = eqSetup
+        let left = delayL
+        let right = delayR
+        let retired: vDSP_biquad_Setup? = queue.sync {
+            enabled.pointee = install == nil ? 0 : 1
+            if install == nil {
+                memset(left, 0, EQMath.delayBytes)
+                memset(right, 0, EQMath.delayBytes)
+            }
+            let previous = setupPointer.pointee
+            setupPointer.pointee = install
+            return previous
+        }
+        if let retired { vDSP_biquad_DestroySetup(retired) }
     }
 
     /// The output device's own input streams (e.g. a USB interface's mic) are part of the aggregate.
@@ -115,9 +154,14 @@ final class ProcessTap {
         }
         if aggregateID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregateID) }
         if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
+        if let setup = eqSetup.pointee { vDSP_biquad_DestroySetup(setup) }
         current.deallocate()
         target.deallocate()
         callbacks.deallocate()
+        eqOn.deallocate()
+        eqSetup.deallocate()
+        delayL.deallocate()
+        delayR.deallocate()
     }
 }
 
@@ -146,7 +190,11 @@ extension AudioObjectID {
 private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIndex: Int,
                          current: UnsafeMutablePointer<Float>,
                          target: UnsafeMutablePointer<Float>,
-                         callbacks: UnsafeMutablePointer<UInt32>) -> AudioDeviceIOBlock {
+                         callbacks: UnsafeMutablePointer<UInt32>,
+                         eqOn: UnsafeMutablePointer<UInt32>,
+                         eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>,
+                         delayL: UnsafeMutablePointer<Float>,
+                         delayR: UnsafeMutablePointer<Float>) -> AudioDeviceIOBlock {
     { _, input, _, output, _ in
         callbacks.pointee &+= 1
         let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
@@ -172,16 +220,35 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
         // Fall back to the first pair if the preferred channels aren't present in this buffer list.
         let outLeft = Channel(outputs, leftIndex) ?? Channel(outputs, 0)
         let outRight = Channel(outputs, rightIndex) ?? Channel(outputs, 1)
+        // Off or flat leaves this nil: the callback copies at unity and does not run the filters.
+        let setup = eqOn.pointee == 0 ? nil : eqSetup.pointee
         if outputs.count == 1, outputs[0].mNumberChannels == 1, count == 2,
            let left, let right, let mono = outLeft {
             let frames = min(left.frames, right.frames, mono.frames)
             vDSP_vadd(left.data, left.stride, right.data, right.stride, mono.data, mono.stride, vDSP_Length(frames))
             mono.copy(from: mono, start: start, end: end, scale: 0.5)
+            if let setup { filter(mono, frames: frames, setup: setup, delay: delayL) }
         } else {
             if let left { outLeft?.copy(from: left, start: start, end: end) }
             if let right { outRight?.copy(from: right, start: start, end: end) }
+            if let setup {
+                if let destination = outLeft {
+                    let frames = min(left?.frames ?? destination.frames, destination.frames)
+                    filter(destination, frames: frames, setup: setup, delay: delayL)
+                }
+                if let destination = outRight, destination.data != outLeft?.data {
+                    let frames = min(right?.frames ?? destination.frames, destination.frames)
+                    filter(destination, frames: frames, setup: setup, delay: delayR)
+                }
+            }
         }
     }
+}
+
+/// In-place EQ on a channel the callback just wrote. `setup` was swapped in between callbacks.
+private func filter(_ channel: Channel, frames: Int, setup: vDSP_biquad_Setup, delay: UnsafeMutablePointer<Float>) {
+    EQMath.process(samples: channel.data, stride: channel.stride, frames: min(frames, channel.frames),
+                   setup: setup, delay: delay)
 }
 
 /// A strided view of a single Float32 channel, independent of how buffers are grouped.
