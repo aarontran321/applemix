@@ -10,6 +10,8 @@ A tiny menu bar mixer for macOS: set a volume (or mute) for each app independent
 - Works during FaceTime/phone calls (AppleMix opts out of call ducking).
 - Settings are remembered per app and re-apply automatically when that app plays again.
 - Browser helpers (Chrome, Safari/WebKit, Electron) are grouped under their app.
+- Pin silent apps to keep them settable; ignore an app to tear its tap down and restore normal output.
+- Type a percent on a row, drive the open menu with arrow keys and M, and pick an output from the row.
 
 ## Build & run
 
