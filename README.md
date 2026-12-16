@@ -6,7 +6,8 @@ A tiny menu bar mixer for macOS: set a volume (or mute) for each app independent
 
 - Native SwiftUI menu bar app, ~260 KB, ~17 MB memory, 0% CPU when idle.
 - No kernel extension or virtual audio driver: uses Core Audio process taps (macOS 14.4+).
-- Apps at 100% are untouched. Only apps you turn down are routed through AppleMix.
+- Sliders are seamless: a playing app is routed at unity gain, so moving a slider only changes its gain.
+- Works during FaceTime/phone calls (AppleMix opts out of call ducking).
 - Settings are remembered per app and re-apply automatically when that app plays again.
 - Browser helpers (Chrome, Safari/WebKit, Electron) are grouped under their app.
 
@@ -26,6 +27,7 @@ stores audio; it only re-plays each app's sound at your chosen level.
 ## Limits
 
 - Volume is per app, not per tab: two YouTube tabs in the same browser share one slider.
-- A turned-down app keeps a small passthrough running while it is open, even when paused.
+- A turned-down app keeps a small passthrough running while it is open, even when paused. Apps at 100%
+  keep one while playing, released 30 s after they stop.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.

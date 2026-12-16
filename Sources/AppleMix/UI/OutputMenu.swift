@@ -1,105 +1,120 @@
 import SwiftUI
 
-/// The header changes the system output. An app can either follow it or pin a device.
-struct OutputMenu: View {
+/// Header chip: the system output device. Switching devices and connecting paired Bluetooth
+/// headphones both live in its menu, so neither needs a permanent section.
+struct DeviceMenu: View {
     let store: MixerStore
-    var app: AudioApp?
-
-    private var selection: Binding<String?> {
-        Binding {
-            if let app { return store.settings(for: app).deviceUID }
-            return store.defaultUID
-        } set: { uid in
-            if let app {
-                store.setDevice(uid, for: app)
-            } else if let uid {
-                store.setDefaultOutput(uid)
-            }
-        }
-    }
+    @State private var hovering = false
 
     var body: some View {
-        let uid = selection.wrappedValue
-        let selected = store.outputs.first { $0.uid == uid }
-        let title = app.map { "\($0.name) output" } ?? "System output"
-        let fallback = uid == nil ? "System default" : "Disconnected output"
-        let name = selected?.name ?? (app == nil ? store.deviceName : fallback)
+        let bluetooth = store.bluetooth
+        let devices = bluetooth.isBluetoothOn ? bluetooth.pairedDisconnected : []
+        let selected = store.outputs.first { $0.uid == store.defaultUID }
+        let name = selected?.name ?? (store.deviceName.isEmpty ? "Output" : store.deviceName)
         Menu {
-            Picker(title, selection: selection) {
-                if app != nil {
-                    Text("System default").tag(nil as String?)
-                    if let uid, selected == nil {
-                        Text("Disconnected output").tag(Optional(uid)).disabled(true)
-                    }
-                    Divider()
-                }
+            Picker("System output", selection: Binding {
+                store.defaultUID
+            } set: { uid in
+                if let uid { store.setDefaultOutput(uid) }
+            }) {
                 ForEach(store.outputs) { output in
                     Label(output.name, systemImage: output.symbol).tag(Optional(output.uid))
                 }
             }
             .pickerStyle(.inline)
             .labelsHidden()
-        } label: {
-            if app == nil {
-                Label(name, systemImage: selected?.symbol ?? "speaker.wave.2")
-                    .labelStyle(.titleAndIcon)
-                    .font(.headline)
-                    .lineLimit(1)
-            } else {
-                Image(systemName: selected?.symbol ?? "airplayaudio")
-                    .foregroundStyle(uid == nil ? Color.secondary : Color.accentColor)
+            if !devices.isEmpty {
+                Section("Connect") {
+                    ForEach(devices) { device in
+                        let connecting = bluetooth.connecting.contains(device.id)
+                        Button { bluetooth.connect(device.id) } label: {
+                            Label(connecting ? "\(device.name) — Connecting…" : device.name,
+                                  systemImage: "headphones")
+                        }
+                        .disabled(connecting)
+                        .accessibilityLabel("Connect to \(device.name)")
+                    }
+                }
             }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: selected?.symbol ?? "speaker.wave.2")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: Layout.icon)
+                Text(name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.trailing, 8)
+            .frame(height: 26)
+            .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(app == nil ? .visible : .hidden)
-        .help("\(title): \(name)")
-        .accessibilityLabel(title)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .onHover { hovering = $0 }
+        .help("System output: \(name)")
+        .accessibilityLabel("System output")
         .accessibilityValue(name)
     }
 }
 
-struct BluetoothSection: View {
+/// Shown under the system volume only while a Bluetooth connection is in flight or failed.
+struct BluetoothStatus: View {
     let bluetooth: BluetoothDevices
 
     var body: some View {
-        let devices = bluetooth.pairedDisconnected
-        if bluetooth.isBluetoothOn && !devices.isEmpty {
-            Text("Connect")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(devices) { device in
-                        let connecting = bluetooth.connecting.contains(device.id)
-                        Button { bluetooth.connect(device.id) } label: {
-                            HStack {
-                                Label(device.name, systemImage: "headphones")
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                if connecting {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .accessibilityLabel("Connecting")
-                                } else if let error = bluetooth.errors[device.id] {
-                                    Text(error)
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
-                                        .fixedSize()
-                                }
-                            }
-                            .frame(height: 24)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(connecting)
-                        .help("Connect to \(device.name)")
-                        .accessibilityLabel("Connect to \(device.name)")
-                        .accessibilityValue(connecting ? "Connecting" : bluetooth.errors[device.id] ?? "")
-                    }
+        let devices = bluetooth.pairedDisconnected.filter {
+            bluetooth.connecting.contains($0.id) || bluetooth.errors[$0.id] != nil
+        }
+        ForEach(devices) { device in
+            HStack(spacing: 6) {
+                if bluetooth.connecting.contains(device.id) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: Layout.icon)
+                    Text("Connecting to \(device.name)…")
+                        .foregroundStyle(.secondary)
+                } else if let error = bluetooth.errors[device.id] {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .frame(width: Layout.icon)
+                    Text("\(device.name): \(error)")
+                        .foregroundStyle(.secondary)
                 }
             }
-            .frame(height: CGFloat(min(devices.count, 3)) * 24)
-            .scrollBounceBehavior(.basedOnSize)
+            .font(.caption)
+            .lineLimit(1)
+            .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// Per-app output: follow the system default or pin a device. Renders as a submenu.
+struct AppOutputPicker: View {
+    let store: MixerStore
+    let app: AudioApp
+
+    var body: some View {
+        let uid = store.settings(for: app).deviceUID
+        let known = store.outputs.contains { $0.uid == uid }
+        Picker("Output", selection: Binding {
+            store.settings(for: app).deviceUID
+        } set: { store.setDevice($0, for: app) }) {
+            Text("System Default").tag(nil as String?)
+            if let uid, !known {
+                Text("Disconnected Output").tag(Optional(uid)).disabled(true)
+            }
+            Divider()
+            ForEach(store.outputs) { output in
+                Label(output.name, systemImage: output.symbol).tag(Optional(output.uid))
+            }
+        }
+        .pickerStyle(.menu)
     }
 }

@@ -79,6 +79,8 @@ final class AudioProcessMonitor {
             let running = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))
             let playing = running == 1
             let bundleID = processBundleID(id)
+            // Never list AppleMix itself (incl. another instance): its audio is other apps' re-played audio.
+            if let bundleID, bundleID == Bundle.main.bundleIdentifier { continue }
             let owner = owningApp(pid: pid, bundleID: bundleID, regular: regular)
             // Ownerless processes are shown only while playing, and never macOS services
             // (e.g. avconferenced holding the mic for calls/Continuity): they aren't media.

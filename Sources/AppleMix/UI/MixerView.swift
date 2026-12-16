@@ -1,126 +1,254 @@
 import ServiceManagement
 import SwiftUI
 
+/// Shared metrics. Every leading glyph (device chip, system speaker, app icons, gear) sits in an
+/// `icon`-wide column at the same x, so the menu reads as one aligned list.
+enum Layout {
+    static let width: CGFloat = 312
+    static let icon: CGFloat = 26
+    static let inset: CGFloat = 6
+    static let row: CGFloat = 44
+    static let caption: CGFloat = 26
+    static let maxList: CGFloat = 6 * row + caption
+    static let level: CGFloat = 44
+}
+
 struct MixerView: View {
     let store: MixerStore
+    @State private var showOthers = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                OutputMenu(store: store)
-                VolumeControl(name: "System", volume: store.systemVolume, muted: store.systemMuted,
-                              setVolume: store.setSystemVolume, toggleMute: store.toggleSystemMute)
-                    .disabled(!store.canSetVolume)
-                BluetoothSection(bluetooth: store.bluetooth)
-            }
-            Divider()
+        VStack(alignment: .leading, spacing: 12) {
+            header
             if store.permissionNeeded {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Allow system audio recording to adjust app volume.")
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Open Privacy Settings", action: store.openAudioPrivacySettings)
-                        .buttonStyle(.link)
-                }
+                PermissionBanner(open: store.openAudioPrivacySettings)
             }
             appList
             Divider()
             MixerFooter(store: store)
         }
-        .padding(14)
-        .frame(width: 310)
+        .padding(12)
+        .frame(width: Layout.width)
         .onAppear(perform: store.menuOpened)
         .onChange(of: store.outputs) { store.bluetooth.refresh() }
         .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }
     }
 
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            DeviceMenu(store: store)
+            HStack(spacing: 8) {
+                Button(action: store.toggleSystemMute) {
+                    Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(width: Layout.icon, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(store.systemMuted ? "Unmute" : "Mute")
+                .accessibilityLabel(store.systemMuted ? "Unmute system output" : "Mute system output")
+                Slider(value: Binding(get: { store.systemVolume }, set: store.setSystemVolume), in: 0...1)
+                    .controlSize(.small)
+                    .tint(store.systemMuted ? .gray : nil)
+                    .accessibilityLabel("System volume")
+                    .accessibilityValue(percent(store.systemVolume))
+                Text(percent(store.systemVolume))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: Layout.level - 8, alignment: .trailing)
+                    .padding(.trailing, 8)
+                    .accessibilityHidden(true)
+            }
+            .disabled(!store.canSetVolume)
+            BluetoothStatus(bluetooth: store.bluetooth)
+        }
+        .padding(Layout.inset)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
     @ViewBuilder private var appList: some View {
         let rows = store.rows
+        let playing = rows.filter(\.isPlaying)
+        let others = rows.filter { !$0.isPlaying }
         if rows.isEmpty {
-            Text("No apps are playing audio")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 48)
+            VStack(spacing: 6) {
+                Image(systemName: "speaker.wave.2")
+                    .font(.title2)
+                    .foregroundStyle(.tertiary)
+                Text("No apps are playing audio")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 72)
+            .accessibilityElement(children: .combine)
         } else {
+            // With nothing playing, the other apps are the whole list: show them, no disclosure.
+            let collapsible = !playing.isEmpty
+            let expanded = showOthers || !collapsible
+            let height = CGFloat(playing.count) * Layout.row
+                + (others.isEmpty ? 0 : Layout.caption + (expanded ? CGFloat(others.count) * Layout.row : 0))
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows) { app in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(playing) { app in
                         AppRow(app: app, store: store)
-                            .frame(height: 56)
+                    }
+                    if !others.isEmpty {
+                        OthersCaption(count: others.count, collapsible: collapsible, expanded: expanded) {
+                            showOthers.toggle()
+                        }
+                        if expanded {
+                            ForEach(others) { app in
+                                AppRow(app: app, store: store, dimmed: true)
+                            }
+                        }
                     }
                 }
             }
-            .frame(height: CGFloat(min(rows.count, 6)) * 56)
+            .frame(height: min(height, Layout.maxList))
             .scrollBounceBehavior(.basedOnSize)
         }
+    }
+}
+
+func percent(_ value: Float) -> String {
+    value.formatted(.percent.precision(.fractionLength(0)))
+}
+
+private struct OthersCaption: View {
+    let count: Int
+    let collapsible: Bool
+    let expanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        if collapsible {
+            Button(action: toggle) { label }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Other apps, \(count)")
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityHint(expanded ? "Hide apps that aren't playing" : "Show apps that aren't playing")
+        } else {
+            label.accessibilityElement(children: .combine)
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: 4) {
+            if collapsible {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 10)
+            }
+            Text(collapsible ? "Other apps" : "Not playing")
+                .font(.caption.weight(.semibold))
+            Text("\(count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Layout.inset + 2)
+        .frame(height: Layout.caption)
+        .contentShape(Rectangle())
     }
 }
 
 private struct AppRow: View {
     let app: AudioApp
     let store: MixerStore
+    var dimmed = false
+    @State private var hovering = false
 
     var body: some View {
         let settings = store.settings(for: app)
-        HStack(spacing: 9) {
-            Image(nsImage: Self.icon(for: app))
-                .resizable()
-                .frame(width: 30, height: 30)
-                .accessibilityHidden(true)
-            VStack(spacing: 3) {
-                HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            muteButton(muted: settings.muted)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
                     Text(app.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(dimmed ? .secondary : .primary)
                         .lineLimit(1)
                         .help(app.name)
-                    if app.isPlaying {
-                        Image(systemName: "waveform")
-                            .font(.caption)
-                            .foregroundStyle(.tint)
-                            .accessibilityLabel("Playing")
-                    }
-                    if let error = store.errors[app.id] {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .help(error)
-                            .accessibilityLabel(error)
-                    }
+                    indicators(settings)
                     Spacer(minLength: 0)
-                    if settings != AppSettings() {
-                        Button { store.reset(app) } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .frame(width: 20, height: 16)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help("Reset to 100%, unmute, remove boost, and use system default")
-                        .accessibilityLabel("Reset \(app.name) volume, mute, boost, and output")
-                    }
-                    boostButton(settings.boost)
-                    OutputMenu(store: store, app: app)
-                        .frame(width: 22, height: 20)
                 }
-                VolumeControl(name: app.name, volume: settings.volume, muted: settings.muted, boost: settings.boost,
-                              setVolume: { store.setVolume($0, for: app) },
-                              toggleMute: { store.toggleMute(app) })
+                Slider(value: Binding(get: { settings.volume }, set: { store.setVolume($0, for: app) }), in: 0...1)
+                    .controlSize(.small)
+                    .tint(settings.muted ? .gray : nil)
+                    .accessibilityLabel("\(app.name) volume")
+                    .accessibilityValue(levelDescription(settings))
             }
+            .opacity(settings.muted ? 0.55 : 1)
+            AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering)
         }
-        .opacity(settings.muted ? 0.6 : 1)
+        .padding(.leading, Layout.inset)
+        .frame(height: Layout.row)
+        .background(hovering ? AnyShapeStyle(.quaternary.opacity(0.6)) : AnyShapeStyle(.clear),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onHover { hovering = $0 }
     }
 
-    private func boostButton(_ boost: Float) -> some View {
-        let color = boost > 1 ? Color.orange : Color.secondary
-        let next = AppSettings.boostLevels.first { $0 > boost } ?? 1
-        return Button { store.setBoost(next, for: app) } label: {
-            Text("\(Int(boost))×")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(color)
-                .frame(width: 30, height: 17)
-                .background(color.opacity(0.14), in: Capsule())
+    /// Clicking the icon mutes, like Control Center. A badge shows the state (always when muted, on hover otherwise).
+    private func muteButton(muted: Bool) -> some View {
+        Button { store.toggleMute(app) } label: {
+            Image(nsImage: Self.icon(for: app))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: Layout.icon, height: Layout.icon)
+                .saturation(muted ? 0 : 1)
+                .opacity(muted ? 0.6 : dimmed ? 0.8 : 1)
+                .overlay(alignment: .bottomTrailing) {
+                    if muted || hovering {
+                        Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 14, height: 14)
+                            .background(Circle().fill(.black.opacity(0.7)))
+                            .offset(x: 3, y: 3)
+                    }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Set volume boost to \(Int(next))×")
-        .accessibilityLabel("\(app.name) volume boost")
-        .accessibilityValue("\(Int(boost)) times")
+        .help(muted ? "Unmute \(app.name)" : "Mute \(app.name)")
+        .accessibilityLabel(muted ? "Unmute \(app.name)" : "Mute \(app.name)")
+    }
+
+    /// Compact marks for non-default state only; the controls themselves live in the options menu.
+    @ViewBuilder private func indicators(_ settings: AppSettings) -> some View {
+        if settings.boost > 1 {
+            Text("×\(Int(settings.boost))")
+                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 4)
+                .frame(height: 14)
+                .background(.orange.opacity(0.15), in: Capsule())
+                .help("Boosted \(Int(settings.boost))×")
+                .accessibilityLabel("Boosted \(Int(settings.boost)) times")
+        }
+        if let uid = settings.deviceUID {
+            let output = store.outputs.first { $0.uid == uid }
+            Image(systemName: output?.symbol ?? "airplayaudio")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(output == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
+                .help("Plays through \(output?.name ?? "a disconnected output")")
+                .accessibilityLabel("Plays through \(output?.name ?? "a disconnected output")")
+        }
+        if let error = store.errors[app.id] {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.orange)
+                .help(error)
+                .accessibilityLabel(error)
+        }
+    }
+
+    private func levelDescription(_ settings: AppSettings) -> String {
+        let level = percent(settings.volume)
+        let boosted = settings.boost > 1 ? "\(level), boosted \(Int(settings.boost)) times" : level
+        return settings.muted ? "\(boosted), muted" : boosted
     }
 
     private static let icons: NSCache<NSString, NSImage> = {
@@ -142,37 +270,77 @@ private struct AppRow: View {
     }
 }
 
-private struct VolumeControl: View {
-    let name: String
-    let volume: Float
-    let muted: Bool
-    var boost: Float = 1
-    let setVolume: (Float) -> Void
-    let toggleMute: () -> Void
+/// The percentage doubles as the row's options button: mute, boost, output, reset.
+private struct AppOptionsMenu: View {
+    let app: AudioApp
+    let settings: AppSettings
+    let store: MixerStore
+    let hovering: Bool
 
     var body: some View {
-        let percentage = volume.formatted(.percent.precision(.fractionLength(0)))
-        let level = boost > 1 ? "\(percentage) ×\(Int(boost))" : percentage
-        HStack(spacing: 6) {
-            Button(action: toggleMute) {
-                Image(systemName: MixerStore.speakerSymbol(volume: volume, muted: muted))
-                    .frame(width: 22, height: 20)
-                    .contentShape(Rectangle())
+        Menu {
+            Button(settings.muted ? "Unmute" : "Mute") { store.toggleMute(app) }
+            Section("Boost") {
+                Picker("Boost", selection: Binding(get: { settings.boost }, set: { store.setBoost($0, for: app) })) {
+                    ForEach(AppSettings.boostLevels, id: \.self) { level in
+                        Text(level == 1 ? "Off" : "\(Int(level))×").tag(level)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
-            .buttonStyle(.plain)
-            .help(muted ? "Unmute" : "Mute")
-            .accessibilityLabel(muted ? "Unmute \(name)" : "Mute \(name)")
-            Slider(value: Binding(get: { volume }, set: { setVolume($0) }), in: 0...1)
-                .controlSize(.small)
-                .accessibilityLabel("\(name) volume")
-                .accessibilityValue(level)
-            Text(level)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(width: boost > 1 ? 58 : 38, alignment: .trailing)
-                .accessibilityHidden(true)
+            Divider()
+            AppOutputPicker(store: store, app: app)
+            Divider()
+            Button("Reset to Defaults") { store.reset(app) }
+                .disabled(settings == AppSettings())
+        } label: {
+            HStack(spacing: 2) {
+                Text(percent(settings.volume))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(hovering ? .primary : .secondary)
+                if hovering {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .frame(height: 20)
+            .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: Capsule())
+            .frame(width: Layout.level, alignment: .trailing)
+            .contentShape(Rectangle())
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .padding(.trailing, 8)
+        .help("Boost, output, and reset")
+        .accessibilityLabel("\(app.name) options")
+        .accessibilityValue(percent(settings.volume))
+    }
+}
+
+private struct PermissionBanner: View {
+    let open: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Allow system audio recording to adjust app volume.")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Open Privacy Settings", action: open)
+                    .buttonStyle(.link)
+                    .font(.callout)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -180,29 +348,60 @@ private struct MixerFooter: View {
     @Bindable var store: MixerStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Toggle("Show only playing apps", isOn: $store.showOnlyPlaying)
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Toggle("Launch at login", isOn: Binding(get: { store.launchAtLogin },
-                                                       set: { store.setLaunchAtLogin($0) }))
+                settingsMenu
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                     .keyboardShortcut("q", modifiers: .command)
+                    .help("Quit AppleMix (⌘Q)")
                     .accessibilityLabel("Quit AppleMix")
+                    .padding(.trailing, Layout.inset + 2)
             }
-            if store.loginNeedsApproval {
-                Button("Approve in Login Items") {
-                    SMAppService.openSystemSettingsLoginItems()
-                }
-                .buttonStyle(.link)
-            } else if let error = store.loginError {
+            if let error = store.loginError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Layout.inset)
             }
         }
-        .toggleStyle(.checkbox)
-        .controlSize(.small)
+    }
+
+    private var settingsMenu: some View {
+        let attention = store.loginNeedsApproval || store.loginError != nil
+        return Menu {
+            Toggle("Show Only Playing Apps", isOn: $store.showOnlyPlaying)
+            Toggle("Launch at Login", isOn: Binding(get: { store.launchAtLogin },
+                                                   set: { store.setLaunchAtLogin($0) }))
+            if store.loginNeedsApproval {
+                Button("Approve in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+            }
+            if store.permissionNeeded {
+                Divider()
+                Button("Open Privacy Settings…", action: store.openAudioPrivacySettings)
+            }
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .overlay(alignment: .topTrailing) {
+                    if attention {
+                        Circle().fill(.orange).frame(width: 6, height: 6).offset(x: 2, y: -1)
+                    }
+                }
+                .frame(width: Layout.icon, height: 22)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .padding(.leading, Layout.inset)
+        .help("Settings")
+        .accessibilityLabel("Settings")
+        .accessibilityValue(attention ? "Needs attention" : "")
     }
 }

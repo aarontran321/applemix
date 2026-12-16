@@ -136,7 +136,7 @@ final class MixerStore {
     private func apply(_ value: AppSettings, to app: AudioApp) {
         engine.apply(key: app.id, processObjectIDs: app.processObjectIDs,
                      volume: value.volume, muted: value.muted,
-                     boost: value.boost, deviceUID: value.deviceUID)
+                     boost: value.boost, deviceUID: value.deviceUID, playing: app.isPlaying)
     }
 
     private func syncApps() {
@@ -156,7 +156,8 @@ final class MixerStore {
         revision += 1
         for app in apps {
             if previous[app.id] != app.isPlaying { recency[app.id] = revision }
-            if let value = settings[app.id] { apply(value, to: app) }
+            // Every app goes to the engine: playing apps get a warm unity route (seamless first move).
+            apply(settings[app.id] ?? AppSettings(), to: app)
         }
         sortedApps = apps.sorted { lhs, rhs in
             if lhs.isPlaying != rhs.isPlaying { return lhs.isPlaying }

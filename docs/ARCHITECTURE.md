@@ -5,9 +5,14 @@ it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTa
 
 ## How per-app volume works
 
-For an app whose volume is 100% and not muted, AppleMix does **nothing** (zero CPU, zero latency).
+An app at 100% that is **not playing** costs nothing. Every app that is *playing* gets a route ("warm route"),
+at unity gain if it is at 100%. This is what makes sliders seamless: moving a slider only changes the gain of a
+running route. Building a route on demand (tap + aggregate + IOProc start) mutes the app for a moment, which the
+user hears as a pause/glitch on the first slider move. A route at 100% for an app that stopped playing is
+released after a 30 s grace (`AudioEngine.idleGrace`), so pausing and resuming doesn't rebuild either.
+Warm routes are only created once the audio-capture permission is granted (no prompt just to pre-warm).
 
-When the user lowers (or mutes) an app:
+A route is:
 
 1. Create a process tap on that app's audio process objects with `muteBehavior = .mutedWhenTapped`.
    While we read the tap, the app's original output is silenced by the system.
@@ -18,7 +23,7 @@ When the user lowers (or mutes) an app:
 3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`) on the aggregate device that copies the tap's
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
    then `AudioDeviceStart`.
-4. Returning to 100% (and unmuted) tears the whole chain down again.
+4. When the app stops playing at 100%, the chain is torn down after the idle grace.
 
 Mute uses the same chain with gain 0 (simple, and avoids a second code path).
 
@@ -71,7 +76,8 @@ import CoreAudio
 final class AudioEngine {
     init()
     /// Apply a volume to an app. `volume` is 0...1 linear UI value (engine maps it to a perceptual gain curve).
-    /// volume >= 1 && !muted → chain is torn down (passthrough). Otherwise a chain exists with that gain.
+    /// volume >= 1 && !muted && !playing → chain is released (after idleGrace if one exists).
+    /// volume >= 1 && !muted && playing → unity-gain warm route. Otherwise a chain exists with that gain.
     /// Calling repeatedly with the same processObjectIDs only updates gain (no rebuild, glitch free).
     /// A different processObjectIDs set rebuilds the tap.
     func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool)
@@ -116,7 +122,7 @@ final class AudioProcessMonitor {
 ## Lightweight rules
 
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
-- No audio work while the menu is closed except for apps the user has turned down.
+- No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain from a raw pointer.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 
@@ -135,6 +141,11 @@ final class AudioProcessMonitor {
   route never counts as microphone use.
 - **Calls:** FaceTime/Phone audio is played by `avconferenced`, which is attributed to whichever call app is
   running. Tapping a call can affect echo cancellation on speakers; with headphones it is fine.
+- **Seamless sliders need warm routes.** Building a route mutes the app for ~100–300 ms (tap creation +
+  aggregate start). Verified with a gap counter in the IO block: with warm routes, 1 → 0.9 → 0.5 → 0.2 → 0 → 0.7×2
+  showed 0 gaps and exact gains. When measuring gain changes on a warm route, reset the peaks ~0.5 s after the
+  change, or the gain ramp from the previous value inflates the reading.
+- **Never list or tap AppleMix itself** (or another AppleMix instance): its output is other apps' re-played audio.
 - **Ducking (why FaceTime below 100% sounded muted).** While a call (or AirPods hearing features) runs,
   `avconferenced` is a *ducker*: coreaudiod scales every other client on the device to 0.178 (-15 dB), and our
   re-played call audio counts as "other". FineTune has the same problem (its docs say to exclude call apps).

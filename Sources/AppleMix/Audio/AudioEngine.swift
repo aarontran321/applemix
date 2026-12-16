@@ -23,12 +23,42 @@ final class AudioEngine {
         outputs.onChange = { [weak self] in self?.outputsChanged() }
     }
 
+    /// Routes kept at unity for playing apps, so the first slider move is a gain change, not a
+    /// route build (building mutes the app while a device spins up: an audible pause). FineTune
+    /// does the same by tapping every active app. Idle unity routes are dropped after a grace period.
+    private var idleRemovals: [String: DispatchWorkItem] = [:]
+    private static let idleGrace: TimeInterval = 30
+
     func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
-               boost: Float, deviceUID: String?) {
-        guard !processObjectIDs.isEmpty, muted || volume < 1 || boost != 1 || deviceUID != nil else {
+               boost: Float, deviceUID: String?, playing: Bool = false) {
+        let isDefault = !muted && volume >= 1 && boost == 1 && deviceUID == nil
+        guard !processObjectIDs.isEmpty else {
             remove(key: key)
             return
         }
+        if isDefault {
+            if !playing {
+                // Keep a warm route through short gaps (track changes), then let the app play directly.
+                guard taps[key] != nil else {
+                    remove(key: key)
+                    return
+                }
+                route(key: key, mix: Mix(processes: Set(processObjectIDs), gain: 1, deviceUID: nil))
+                if idleRemovals[key] == nil {
+                    let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
+                    idleRemovals[key] = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
+                }
+                return
+            }
+            // Never prompt for permission just to pre-warm.
+            let status = AudioPermission.status
+            guard status == .authorized || status == .unavailable || taps[key] != nil else {
+                remove(key: key)
+                return
+            }
+        }
+        idleRemovals.removeValue(forKey: key)?.cancel()
         let value = min(1, max(0, volume))
         let mix = Mix(processes: Set(processObjectIDs), gain: muted ? 0 : value * value * boost,
                       deviceUID: deviceUID)
@@ -65,12 +95,15 @@ final class AudioEngine {
     }
 
     func remove(key: String) {
+        idleRemovals.removeValue(forKey: key)?.cancel()
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
         if errors.removeValue(forKey: key) != nil { onChange?() }
     }
 
     func removeAll() {
+        idleRemovals.values.forEach { $0.cancel() }
+        idleRemovals.removeAll()
         mixes.removeAll()
         rateListeners.removeAll()
         taps.removeAll()
