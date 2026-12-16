@@ -36,7 +36,16 @@ open build/AppleMix.app
 ## Verifying audio (how to test without ears)
 
 The reliable signal is **inside the route's IO callback**: compare input peak and output peak (output ≈ input × gain).
-A temporary probe that does this is easy to add (see git history of this file for notes). Gotchas:
+Method used to verify every release so far (temporary code, reverted after):
+1. A small CLI plays a 440 Hz sine at peak 0.0183 straight to the default output (raw IOProc).
+2. A probe file in the app, enabled by env var, creates its own `AudioEngine`, calls `apply(...)` on the
+   CLI's process object for a list of `volume:boost:deviceUID` steps, and logs peak in/out from a global
+   peak buffer written at the end of the IO block. Launch with
+   `open -n --env APPLEMIX_PROBE_PID=<pid> ... build/AppleMix.app`.
+3. Expect `out = in × volume² × boost`, capped below 1.0 by the limiter. Measure each step alone: a gain
+   ramp or a still-running previous route inflates the next reading.
+Mute system output (`osascript -e 'set volume output muted true'`) for loud tests; taps capture pre-volume.
+Gotchas:
 - A process tap **cannot observe** audio another process re-plays from a tap (it reads ~-30 dB). Don't
   "verify" AppleMix by tapping AppleMix.
 - A probe instance also starts the normal store, which re-applies the user's saved settings; isolate it
