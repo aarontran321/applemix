@@ -171,6 +171,25 @@ final class MixerStore {
         settings(for: app).pinned
     }
 
+    /// Called when a drag starts. Builds the route before the level moves, so the drag is a gain
+    /// change. The unavoidable mute-to-first-buffer gap (about 30 ms) lands on the grab.
+    func sliderGrabbed(_ app: AudioApp) {
+        guard !isIgnored(app.id) else { return }
+        let value = settings(for: app)
+        let live = sortedApps.first(where: { $0.id == app.id }) ?? app
+        engine.prepare(key: live.id, processObjectIDs: live.processObjectIDs,
+                       volume: value.volume, muted: value.muted, boost: value.boost,
+                       deviceUID: value.deviceUID, eq: EQFeature.surfaced ? value.eq : .off,
+                       playing: live.isPlaying)
+    }
+
+    /// A grab that ends back at 100% keeps the route only for the idle grace, then releases it.
+    func sliderReleased(_ app: AudioApp) {
+        guard !isIgnored(app.id) else { return }
+        let live = sortedApps.first(where: { $0.id == app.id }) ?? app
+        apply(settings(for: live), to: live)
+    }
+
     func setVolume(_ volume: Float, for app: AudioApp) {
         var value = settings(for: app)
         value.volume = min(1, max(0, volume))

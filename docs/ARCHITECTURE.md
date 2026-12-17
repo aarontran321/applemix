@@ -5,12 +5,12 @@ it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTa
 
 ## How per-app volume works
 
-An app at 100% that is **not playing** costs nothing. Every app that is *playing* gets a route ("warm route"),
-at unity gain if it is at 100%. This is what makes sliders seamless: moving a slider only changes the gain of a
-running route. Building a route on demand (tap + aggregate + IOProc start) mutes the app for a moment, which the
-user hears as a pause/glitch on the first slider move. A route at 100% for an app that stopped playing is
-released after a 30 s grace (`AudioEngine.idleGrace`), so pausing and resuming doesn't rebuild either.
-Warm routes are only created once the audio-capture permission is granted (no prompt just to pre-warm).
+An app at 100% costs nothing, playing or not: it is not tapped, so it plays straight to its device.
+A route exists only while a mix is applied (volume, mute, boost, a chosen device, or an EQ that is on
+and not flat) and the app is playing, plus a 30 s grace (`AudioEngine.idleGrace`) after it returns to
+100% or pauses, so a quick change back is a gain change rather than a new tap. Building a route mutes
+the app for about 30 ms (the mute applies when the tap is created; the replacement output starts once
+the aggregate is clocking). Grabbing a slider builds the route then, so the drag itself only changes gain.
 
 A route is:
 
@@ -98,8 +98,8 @@ import CoreAudio
 final class AudioEngine {
     init()
     /// Apply a volume to an app. `volume` is 0...1 linear UI value (engine maps it to a perceptual gain curve).
-    /// volume >= 1 && !muted && boost == 1 && deviceUID == nil && !playing → released after idleGrace.
-    /// The same mix while playing → unity-gain warm route, unless `eq` is on and not flat, which keeps the route.
+    /// volume >= 1 && !muted && boost == 1 && deviceUID == nil → no new tap. An existing route plays at
+    /// unity until idleGrace, then is released. An EQ that is on and not flat keeps a playing app routed.
     /// Otherwise a chain exists with that gain. Off or flat EQ never changes this decision.
     /// Calling repeatedly with the same processObjectIDs only updates gain and EQ coefficients (no rebuild).
     /// A different processObjectIDs set rebuilds the tap.
@@ -146,7 +146,7 @@ final class AudioProcessMonitor {
 ## Lightweight rules
 
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
-- No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
+- No audio work for an app at 100% (a route left over from a mix is released 30 s after it returns to 100% or pauses).
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 
@@ -165,10 +165,11 @@ final class AudioProcessMonitor {
   route never counts as microphone use.
 - **Calls:** FaceTime/Phone audio is played by `avconferenced`, which is attributed to whichever call app is
   running. Tapping a call can affect echo cancellation on speakers; with headphones it is fine.
-- **Seamless sliders need warm routes.** Building a route mutes the app for ~100–300 ms (tap creation +
-  aggregate start). Verified with a gap counter in the IO block: with warm routes, 1 → 0.9 → 0.5 → 0.2 → 0 → 0.7×2
-  showed 0 gaps and exact gains. When measuring gain changes on a warm route, reset the peaks ~0.5 s after the
-  change, or the gain ramp from the previous value inflates the reading.
+- **A new route costs one ~30 ms hole, and then gain changes are seamless.** Creating the tap mutes the
+  app immediately and the aggregate's first output arrives about 30 ms later (measured on the Teams
+  loopback: one hole, then the level exactly `volume² × input`). Flipping an already-running tap from
+  unmuted to muted is worse (a bursty ~80 ms), so routes start muted. The slider builds the route on
+  grab, and the drag is only a gain ramp (one buffer, click-free). Apps left at 100% are never tapped.
 - **Never list or tap AppleMix itself** (or another AppleMix instance): its output is other apps' re-played audio.
 - **Ducking (why FaceTime below 100% sounded muted).** While a call (or AirPods hearing features) runs,
   `avconferenced` is a *ducker*: coreaudiod scales every other client on the device to 0.178 (-15 dB), and our

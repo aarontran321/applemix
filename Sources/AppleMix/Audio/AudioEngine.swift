@@ -27,9 +27,9 @@ final class AudioEngine {
         outputs.onChange = { [weak self] in self?.outputsChanged() }
     }
 
-    /// Routes kept at unity for playing apps, so the first slider move is a gain change, not a
-    /// route build (building mutes the app while a device spins up: an audible pause). FineTune
-    /// does the same by tapping every active app. Idle unity routes are dropped after a grace period.
+    /// A route that is no longer needed (back at 100%, or its app stopped playing) is kept for a
+    /// grace period so a quick change back is only a gain change, then released. Apps at 100%
+    /// are otherwise never tapped: they play straight to their device at zero cost.
     private var idleRemovals: [String: DispatchWorkItem] = [:]
     private static let idleGrace: TimeInterval = 30
 
@@ -49,36 +49,48 @@ final class AudioEngine {
             remove(key: key)
             return
         }
+        let processes = Set(processObjectIDs)
         if plan == .unity {
-            if !playing {
-                // Keep a warm route through short gaps (track changes), then let the app play directly.
-                // No new tap for a silent app, including one whose EQ is on.
-                guard taps[key] != nil else {
-                    remove(key: key)
-                    return
-                }
-                route(key: key, mix: Mix(processes: Set(processObjectIDs), gain: 1, deviceUID: nil, eq: eq))
-                if idleRemovals[key] == nil {
-                    let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
-                    idleRemovals[key] = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
-                }
-                return
-            }
-            // Never prompt for permission just to pre-warm an unused EQ or a 100% slider.
-            let status = AudioPermission.status
-            guard status == .authorized || status == .unavailable || taps[key] != nil else {
+            // No new tap at 100%. A route that exists plays at unity until the grace ends.
+            // Moving back to the default device is a rebuild anyway, so let the app play directly now.
+            guard taps[key] != nil, mixes[key]?.processes == processes,
+                  mixes[key]?.output == outputs.defaultID else {
                 remove(key: key)
                 return
             }
+            route(key: key, mix: Mix(processes: processes, gain: 1, deviceUID: nil, eq: eq))
+            scheduleRelease(key)
+            return
         }
-        idleRemovals.removeValue(forKey: key)?.cancel()
         let value = min(1, max(0, volume))
-        let mix = Mix(processes: Set(processObjectIDs), gain: muted ? 0 : value * value * boost,
+        let mix = Mix(processes: processes, gain: muted ? 0 : value * value * boost,
                       deviceUID: deviceUID, eq: eq)
         let oldError = errors[key]
         route(key: key, mix: mix)
+        // A paused app's route still clocks its output device; release it like a unity route.
+        if playing { idleRemovals.removeValue(forKey: key)?.cancel() } else { scheduleRelease(key) }
         if errors[key] != oldError { onChange?() }
+    }
+
+    private func scheduleRelease(_ key: String) {
+        guard idleRemovals[key] == nil else { return }
+        let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
+        idleRemovals[key] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
+    }
+
+    /// Build the route at the current mix before a slider drag, so the drag only changes gain.
+    /// Measured alternative: building the tap mid-drag mutes the app for about 30 ms (macOS
+    /// applies the mute when the tap is created, and the replacement output starts one aggregate
+    /// spin-up later). Grabbing the slider pays that once, up front.
+    func prepare(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
+                 boost: Float, deviceUID: String?, eq: EQSettings, playing: Bool) {
+        guard playing, taps[key] == nil, !processObjectIDs.isEmpty else { return }
+        let value = min(1, max(0, volume))
+        idleRemovals.removeValue(forKey: key)?.cancel()
+        route(key: key, mix: Mix(processes: Set(processObjectIDs),
+                                 gain: muted ? 0 : value * value * boost,
+                                 deviceUID: deviceUID, eq: eq))
     }
 
     private func route(key: String, mix: Mix, rebuild: Bool = false) {
@@ -132,6 +144,8 @@ final class AudioEngine {
 
     private func outputsChanged() {
         let oldErrors = errors
+        // Routes waiting to be released aren't worth rebuilding on a new device.
+        for key in idleRemovals.keys { remove(key: key) }
         for (key, mix) in mixes { route(key: key, mix: mix) }
         if errors != oldErrors { onChange?() }
     }
@@ -156,6 +170,7 @@ final class AudioEngine {
               rate > 0, rate != previous.rate else { return }
         rateListeners[id]?.rate = rate
         let oldErrors = errors
+        for key in idleRemovals.keys where mixes[key]?.output == id { remove(key: key) }
         for (key, mix) in mixes where mix.output == id { route(key: key, mix: mix, rebuild: true) }
         if errors != oldErrors { onChange?() }
     }

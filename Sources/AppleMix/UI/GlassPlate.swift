@@ -51,8 +51,11 @@ struct MenuWindowChrome: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        // The window is often still nil in this call. Setting the chrome marks it dirty, and doing
+        // that on every update keeps the closed menu in a layout loop, so apply it once.
         DispatchQueue.main.async {
-            guard let window = nsView.window, let content = window.contentView else { return }
+            guard let window = nsView.window, window.isOpaque || window.hasShadow,
+                  let content = window.contentView else { return }
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false
