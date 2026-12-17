@@ -27,11 +27,15 @@ final class AudioEngine {
         outputs.onChange = { [weak self] in self?.outputsChanged() }
     }
 
-    /// Routes kept at unity for playing apps, so the first slider move is a gain change, not a
-    /// route build (building mutes the app while a device spins up: an audible pause). FineTune
-    /// does the same by tapping every active app. Idle unity routes are dropped after a grace period.
+    /// A route that is no longer needed (back at 100%, or playback stopped) stays up briefly so a
+    /// quick return is only a gain change, then its tap and aggregate are released. Five seconds
+    /// covers a track gap without leaving an idle aggregate clocking the output. Apps at 100% are
+    /// otherwise never tapped: they play straight through, bit-identical, at no route cost.
     private var idleRemovals: [String: DispatchWorkItem] = [:]
-    private static let idleGrace: TimeInterval = 30
+    private static let idleGrace: TimeInterval = 5
+    /// Apps last observed playing at 100% with no tap. The next engage hands off so the app is
+    /// not muted while the aggregate starts.
+    private var playingAtUnity: Set<String> = []
 
     /// `eq` that is off or flat does not change the unity rule. An EQ that is on and not flat
     /// keeps a playing app routed at 100% so the callback can run it. A silent app is not tapped for EQ.
@@ -43,45 +47,65 @@ final class AudioEngine {
             remove(key: key)
             return
         }
+        let hadTap = taps[key] != nil
+        // Handoff only from audio the listener is already hearing untapped. Starting playback
+        // at a saved level still begins muted, so the first sound is not a burst at 100%.
+        let handoff = playing && playingAtUnity.contains(key) && !hadTap
+        if plan == .unity && playing {
+            playingAtUnity.insert(key)
+        } else {
+            playingAtUnity.remove(key)
+        }
         // Spotify at 51% while paused used to start a tap, get no callbacks, and then
         // warn that the volume was "left at 100%" under a slider that still said 51%.
-        if MixRoute.defersNewTapUntilPlayback(playing: playing, hasTap: taps[key] != nil) {
+        if MixRoute.defersNewTapUntilPlayback(playing: playing, hasTap: hadTap) {
             remove(key: key)
             return
         }
+        let processes = Set(processObjectIDs)
         if plan == .unity {
-            if !playing {
-                // Keep a warm route through short gaps (track changes), then let the app play directly.
-                // No new tap for a silent app, including one whose EQ is on.
-                guard taps[key] != nil else {
-                    remove(key: key)
-                    return
-                }
-                route(key: key, mix: Mix(processes: Set(processObjectIDs), gain: 1, deviceUID: nil, eq: eq))
-                if idleRemovals[key] == nil {
-                    let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
-                    idleRemovals[key] = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
-                }
+            // No new tap at 100%. A route that is already up plays at unity until the grace ends.
+            // A different device or process set would be a new aggregate, so drop it and play directly.
+            guard hadTap, let existing = mixes[key], existing.processes == processes,
+                  existing.output == outputs.defaultID else {
+                releaseUntapped(key)
+                if playing { playingAtUnity.insert(key) }
                 return
             }
-            // Never prompt for permission just to pre-warm an unused EQ or a 100% slider.
-            let status = AudioPermission.status
-            guard status == .authorized || status == .unavailable || taps[key] != nil else {
-                remove(key: key)
-                return
-            }
+            route(key: key, mix: Mix(processes: processes, gain: 1, deviceUID: nil, eq: eq))
+            scheduleRelease(key)
+            return
         }
-        idleRemovals.removeValue(forKey: key)?.cancel()
         let value = min(1, max(0, volume))
-        let mix = Mix(processes: Set(processObjectIDs), gain: muted ? 0 : value * value * boost,
+        let mix = Mix(processes: processes, gain: muted ? 0 : value * value * boost,
                       deviceUID: deviceUID, eq: eq)
         let oldError = errors[key]
-        route(key: key, mix: mix)
+        route(key: key, mix: mix, handoff: handoff)
+        // A paused app's aggregate still clocks the output device. Release it like a unity route.
+        if playing { idleRemovals.removeValue(forKey: key)?.cancel() } else { scheduleRelease(key) }
         if errors[key] != oldError { onChange?() }
     }
 
-    private func route(key: String, mix: Mix, rebuild: Bool = false) {
+    private func scheduleRelease(_ key: String) {
+        guard idleRemovals[key] == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.remove(key: key, keepUnityFlag: self.playingAtUnity.contains(key))
+        }
+        idleRemovals[key] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
+    }
+
+    /// Drop a tap that unity does not need, without forgetting a playing app at 100%.
+    private func releaseUntapped(_ key: String) {
+        idleRemovals.removeValue(forKey: key)?.cancel()
+        routeAttempts[key] = nil
+        if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
+        taps[key] = nil
+        if errors.removeValue(forKey: key) != nil { onChange?() }
+    }
+
+    private func route(key: String, mix: Mix, rebuild: Bool = false, handoff: Bool = false) {
         var mix = mix
         let selected = outputs.devices.first { $0.uid == mix.deviceUID }
         mix.output = selected?.id ?? outputs.defaultID
@@ -107,12 +131,15 @@ final class AudioEngine {
         }
         // Keep the old tap muting the app until its replacement starts.
         let old = taps.removeValue(forKey: key)
-        withExtendedLifetime(old) { start(key: key, mix: mix, warning: warning) }
+        // A retry of a handoff that never muted the app must stay unmuted until it clocks.
+        let handoffThis = handoff && (old == nil || old?.awaitingHandoff == true)
+        withExtendedLifetime(old) { start(key: key, mix: mix, warning: warning, handoff: handoffThis) }
     }
 
-    func remove(key: String) {
+    func remove(key: String, keepUnityFlag: Bool = false) {
         idleRemovals.removeValue(forKey: key)?.cancel()
         routeAttempts[key] = nil
+        if !keepUnityFlag { playingAtUnity.remove(key) }
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
         if errors.removeValue(forKey: key) != nil { onChange?() }
@@ -121,6 +148,7 @@ final class AudioEngine {
     func removeAll() {
         idleRemovals.values.forEach { $0.cancel() }
         idleRemovals.removeAll()
+        playingAtUnity.removeAll()
         mixes.removeAll()
         rateListeners.removeAll()
         taps.removeAll()
@@ -132,6 +160,10 @@ final class AudioEngine {
 
     private func outputsChanged() {
         let oldErrors = errors
+        // A route already waiting to be released is not worth a new aggregate on the new device.
+        for key in Array(idleRemovals.keys) {
+            remove(key: key, keepUnityFlag: playingAtUnity.contains(key))
+        }
         for (key, mix) in mixes { route(key: key, mix: mix) }
         if errors != oldErrors { onChange?() }
     }
@@ -156,13 +188,16 @@ final class AudioEngine {
               rate > 0, rate != previous.rate else { return }
         rateListeners[id]?.rate = rate
         let oldErrors = errors
+        for key in Array(idleRemovals.keys) where mixes[key]?.output == id {
+            remove(key: key, keepUnityFlag: playingAtUnity.contains(key))
+        }
         for (key, mix) in mixes where mix.output == id { route(key: key, mix: mix, rebuild: true) }
         if errors != oldErrors { onChange?() }
     }
 
     private var requestingPermission = false
 
-    private func start(key: String, mix: Mix, warning: String?) {
+    private func start(key: String, mix: Mix, warning: String?, handoff: Bool = false) {
         // Without permission a tap delivers silence while still muting the app, so never
         // create one until access is confirmed.
         switch AudioPermission.status {
@@ -177,17 +212,34 @@ final class AudioEngine {
             return
         }
         do {
-            let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain, eq: mix.eq)
+            let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain, eq: mix.eq,
+                                     handoff: handoff)
             taps[key] = tap
             errors[key] = warning
+            if handoff { finishHandoff(key: key, tap: tap) }
             verify(key: key, tap: tap)
         } catch {
             errors[key] = error.localizedDescription
         }
     }
 
-    /// The tapped app is muted as soon as the tap exists. If our replacement output never starts,
-    /// drop the route so the app plays normally again rather than staying silent.
+    /// The app keeps playing directly until a handoff route clocks; then the tap mutes it and the
+    /// route takes over, ramping from unity. Checks only while a route is starting.
+    private func finishHandoff(key: String, tap: ProcessTap, tries: Int = 0) {
+        guard taps[key] === tap, tap.awaitingHandoff else { return }
+        if tap.isRunning {
+            tap.completeHandoff()
+            return
+        }
+        guard tries < 150 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self, weak tap] in
+            guard let self, let tap else { return }
+            self.finishHandoff(key: key, tap: tap, tries: tries + 1)
+        }
+    }
+
+    /// The tapped app is muted as soon as a non-handoff tap exists. If our replacement output never
+    /// starts, drop the route so the app plays normally again rather than staying silent.
     private func verify(key: String, tap: ProcessTap) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak tap] in
             guard let self, let tap, self.taps[key] === tap, !tap.isRunning else {
@@ -198,8 +250,9 @@ final class AudioEngine {
             // One rebuild before giving up, otherwise the app is left playing at full level
             // while the slider still shows the requested volume.
             if self.routeAttempts[key, default: 0] < 1, let mix = self.mixes[key] {
+                let stillHandoff = tap.awaitingHandoff
                 self.routeAttempts[key] = self.routeAttempts[key, default: 0] + 1
-                self.route(key: key, mix: mix, rebuild: true)
+                self.route(key: key, mix: mix, rebuild: true, handoff: stillHandoff)
                 return
             }
             self.routeAttempts[key] = nil

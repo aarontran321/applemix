@@ -30,7 +30,7 @@ stores audio; it only re-plays each app's sound at your chosen level.
 ## Limits
 
 - Volume is per app, not per tab: two YouTube tabs in the same browser share one slider.
-- A turned-down app keeps a small passthrough running while it is open, even when paused. Apps at 100%
-  keep one while playing, released 30 s after they stop.
+- A turned-down app keeps a route while it is playing, and for 5 s after it pauses or returns to 100%.
+  Apps left at 100% are not tapped.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
