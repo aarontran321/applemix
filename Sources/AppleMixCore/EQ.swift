@@ -96,22 +96,6 @@ public enum MixRoute: Equatable {
     }
 }
 
-/// Scroll-wheel steps for a 0…1 slider. Precise trackpads use the point delta.
-/// A mouse-wheel detent (not precise) is one 0.05 step, matching the keyboard step.
-public enum ScrollWheelMath {
-    public static func step(value: Float, deltaY: Double, precise: Bool, inverted: Bool,
-                            range: ClosedRange<Float> = 0...1) -> Float {
-        guard deltaY != 0 else { return value }
-        let span = range.upperBound - range.lowerBound
-        let sensitivity = span / 200
-        var delta = deltaY
-        if !precise { delta = delta > 0 ? 10 : -10 }
-        if inverted { delta = -delta }
-        let next = value + Float(delta) * sensitivity
-        return min(range.upperBound, max(range.lowerBound, next))
-    }
-}
-
 /// Built-in curves. Selecting one turns the EQ on; Flat is still unused for routing.
 public enum EQPreset: String, CaseIterable, Identifiable {
     case flat, bassBoost, bassCut, trebleBoost
