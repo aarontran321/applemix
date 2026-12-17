@@ -1,0 +1,210 @@
+name: Release
+
+# Tools/release.sh bumps the version, tags vX.Y.Z and pushes; this builds,
+# signs, checks and publishes that tag. Nothing is built or published locally.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish again, e.g. v0.1.0
+        required: true
+
+# Publishing a release needs write access to the repository's contents.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      # Pinned to a full commit like CI; Dependabot proposes updates.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun --show-sdk-version
+
+      - name: Check the tag matches the app version
+        run: |
+          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::error::$TAG is not vX.Y.Z"; exit 1; }
+          VERSION="${BASH_REMATCH[1]}"
+          PLIST="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          [[ "$PLIST" == "$VERSION" ]] \
+            || { echo "::error::tag $TAG but Resources/Info.plist says $PLIST"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          NOTES="$RUNNER_TEMP/changelog.md"
+          awk -v h="## [$VERSION]" 'index($0, h) == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md \
+            | sed '/./,$!d' > "$NOTES"
+          grep -q '[^[:space:]]' "$NOTES" \
+            || { echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; }
+          cat "$NOTES"
+
+      - name: Run tests
+        run: |
+          if [ -d Tests ]; then
+            swift test
+          else
+            echo "::notice::No test target yet; compiling only"
+            swift build
+          fi
+
+      # macOS ties the System Audio Recording permission to the code signature.
+      # A certificate keeps it across updates; an ad-hoc signature does not.
+      - name: Import signing certificate
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
+        run: |
+          if [[ -z "$MACOS_CERTIFICATE_P12" || -z "$MACOS_CERTIFICATE_PASSWORD" ]]; then
+            echo "::warning::No signing certificate in secrets; signing ad hoc"
+            echo "SIGN_ID=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/applemix-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          P12="$RUNNER_TEMP/certificate.p12"
+          base64 --decode > "$P12" <<<"$MACOS_CERTIFICATE_P12"
+          security import "$P12" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$P12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          ID="$MACOS_SIGN_ID"
+          if [[ -z "$ID" ]]; then
+            ID="$(security find-identity -v -p codesigning "$KEYCHAIN" \
+              | awk -F'"' '/Developer ID Application|Apple Development/ {print $2; exit}')"
+          fi
+          [[ -n "$ID" ]] || { echo "::error::no code signing identity in the certificate"; exit 1; }
+          echo "Signing with: $ID"
+          echo "SIGN_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Build app
+        run: scripts/build-app.sh
+
+      - name: Check signature, hardening, architectures and version
+        run: |
+          APP=build/AppleMix.app
+          codesign --verify --deep --strict "$APP"
+          SIGNING="$(codesign -dvv "$APP" 2>&1)"
+          grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$SIGNING" \
+            || { echo "::error::hardened runtime is off"; exit 1; }
+          if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then
+            echo "::error::build carries the get-task-allow debugging entitlement"; exit 1
+          fi
+          if [[ "$SIGN_ID" != "-" ]] && grep -q '^Signature=adhoc' <<<"$SIGNING"; then
+            echo "::error::expected a signature from $SIGN_ID, got ad hoc"; exit 1
+          fi
+          ARCHS="$(lipo -archs "$APP/Contents/MacOS/AppleMix")"
+          for arch in arm64 x86_64; do
+            grep -qw "$arch" <<<"$ARCHS" || { echo "::error::binary is missing $arch (has: $ARCHS)"; exit 1; }
+          done
+          BUILT="$(defaults read "$PWD/$APP/Contents/Info" CFBundleShortVersionString)"
+          [[ "$BUILT" == "$VERSION" ]] || { echo "::error::built app reports $BUILT, expected $VERSION"; exit 1; }
+          echo "$SIGNING"
+
+      # Only a Developer ID signature can be notarized. Skipped cleanly otherwise.
+      - name: Notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [[ -z "$APPLE_ID" || -z "$APPLE_TEAM_ID" || -z "$APPLE_APP_PASSWORD" ]]; then
+            echo "No notarization credentials in secrets; skipping"
+            exit 0
+          fi
+          if [[ "$SIGN_ID" != *"Developer ID Application"* ]]; then
+            echo "::warning::Notarization needs a Developer ID Application certificate; skipping"
+            exit 0
+          fi
+          SUBMIT="$RUNNER_TEMP/AppleMix-notarize.zip"
+          ditto -c -k --keepParent build/AppleMix.app "$SUBMIT"
+          xcrun notarytool submit "$SUBMIT" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple build/AppleMix.app
+          xcrun stapler validate build/AppleMix.app
+          echo "NOTARIZED=1" >> "$GITHUB_ENV"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          ZIP="dist/AppleMix-$VERSION.zip"
+          ditto -c -k --keepParent build/AppleMix.app "$ZIP"
+          (cd dist && shasum -a 256 "AppleMix-$VERSION.zip") > "$ZIP.sha256"
+          # Check the zip people download, not just the app it was made from.
+          CHECK="$(mktemp -d)"
+          ditto -x -k "$ZIP" "$CHECK"
+          codesign --verify --deep --strict "$CHECK/AppleMix.app"
+          # The same zip under a name that never changes, so install.sh and the
+          # README (releases/latest/download/AppleMix.zip) always get the newest.
+          cp -f "$ZIP" dist/AppleMix.zip
+          cat "$ZIP.sha256"
+
+      - name: Write release notes
+        run: |
+          NOTES="$RUNNER_TEMP/notes.md"
+          {
+            if [[ "$SIGN_ID" == "-" ]]; then
+              echo "> [!WARNING]"
+              echo "> This build is signed ad hoc, so macOS treats every release as a new app. After updating, open"
+              echo "> **System Settings → Privacy & Security → Screen & System Audio Recording**, remove AppleMix"
+              echo "> with **−**, then lower an app's volume and allow it again. Until you do, apps sound muted below 100%."
+              echo
+            fi
+            if [[ "${NOTARIZED:-}" != 1 ]]; then
+              echo "> [!NOTE]"
+              echo "> Not notarized. Installing with the one-line \`install.sh\` command avoids the Gatekeeper prompt;"
+              echo "> for a browser download, run \`xattr -dr com.apple.quarantine /Applications/AppleMix.app\` once."
+              echo
+            fi
+            cat "$RUNNER_TEMP/changelog.md"
+          } > "$NOTES"
+          # Releases carry no co-author or tool attribution.
+          if grep -qiE 'claude|anthropic|co-authored-by|generated with' "$NOTES"; then
+            echo "::error::release notes carry attribution"; exit 1
+          fi
+          cat "$NOTES"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FILES=("dist/AppleMix-$VERSION.zip" "dist/AppleMix-$VERSION.zip.sha256" dist/AppleMix.zip)
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" -R "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" -t "AppleMix $VERSION" -F "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" "${FILES[@]}" -R "$GITHUB_REPOSITORY" --verify-tag \
+              -t "AppleMix $VERSION" -F "$RUNNER_TEMP/notes.md"
+          fi
+          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+
+      - name: Delete signing keychain
+        if: always()
+        run: |
+          if [[ -n "${KEYCHAIN:-}" && -e "$KEYCHAIN" ]]; then
+            security delete-keychain "$KEYCHAIN"
+          fi
