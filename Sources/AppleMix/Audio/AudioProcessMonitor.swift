@@ -14,11 +14,10 @@ struct AudioApp: Identifiable, Equatable {
 final class AudioProcessMonitor {
     private(set) var apps: [AudioApp] = []
 
-    /// System audio services → the user-facing apps they play for. FaceTime and Phone calls
-    /// (including Continuity calls) are played by avconferenced, never by the app itself.
-    private static let serviceOwners: [String: [String]] = [
-        "com.apple.avconferenced": ["com.apple.FaceTime", "com.apple.mobilephone"],
-    ]
+    /// FaceTime call audio is played by avconferenced, not by FaceTime. Phone and every
+    /// other call app are ordinary apps: they are not remapped onto this service.
+    private static let faceTimeBundleID = "com.apple.FaceTime"
+    private static let faceTimeAudioService = "com.apple.avconferenced"
     var onChange: (() -> Void)?
 
     private var listListener: AudioListener?
@@ -89,7 +88,7 @@ final class AudioProcessMonitor {
             if let bundleID, bundleID == Bundle.main.bundleIdentifier { continue }
             let owner = owningApp(pid: pid, bundleID: bundleID, regular: regular)
             // Ownerless processes are shown only while playing, and never macOS services
-            // (e.g. avconferenced holding the mic for calls/Continuity): they aren't media.
+            // (e.g. avconferenced when FaceTime is not the owner): they aren't media.
             guard owner != nil || (playing && !isSystemProcess(pid)) else { continue }
 
             let ownerPID = owner?.processIdentifier ?? pid
@@ -111,10 +110,10 @@ final class AudioProcessMonitor {
     }
 
     private func owningApp(pid: pid_t, bundleID: String?, regular: [NSRunningApplication]) -> NSRunningApplication? {
-        // Some apps play through a shared system service rather than their own process.
-        if let bundleID, let apps = Self.serviceOwners[bundleID] {
-            let candidates = regular.filter { apps.contains($0.bundleIdentifier ?? "") }
-            return candidates.first(where: \.isActive) ?? candidates.first
+        // FaceTime is the only call app that receives avconferenced. Return even when
+        // FaceTime is not running, so the owner walk below cannot hand the service to Phone.
+        if bundleID == Self.faceTimeAudioService {
+            return regular.first { $0.bundleIdentifier == Self.faceTimeBundleID }
         }
         if let responsible = responsiblePID?(pid),
            let app = regular.first(where: { $0.processIdentifier == responsible }) {

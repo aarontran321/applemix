@@ -163,8 +163,9 @@ final class AudioProcessMonitor {
   as a call starts/ends) every route is rebuilt, because a running aggregate can't follow a rate change.
 - **Hardware inputs** of the output device are marked unused (`kAudioDevicePropertyIOProcStreamUsage`) so the
   route never counts as microphone use.
-- **Calls:** FaceTime/Phone audio is played by `avconferenced`, which is attributed to whichever call app is
-  running. Tapping a call can affect echo cancellation on speakers; with headphones it is fine.
+- **Calls:** FaceTime audio is played by `avconferenced` and attributed only to FaceTime. Phone and
+  other call apps are not remapped onto that service; they appear only through the normal owner walk.
+  Tapping a call can affect echo cancellation on speakers; with headphones it is fine.
 - **Seamless sliders need warm routes.** Building a route mutes the app for ~100–300 ms (tap creation +
   aggregate start). Verified with a gap counter in the IO block: with warm routes, 1 → 0.9 → 0.5 → 0.2 → 0 → 0.7×2
   showed 0 gaps and exact gains. When measuring gain changes on a warm route, reset the peaks ~0.5 s after the
