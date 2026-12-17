@@ -5,12 +5,12 @@ import SwiftUI
 /// Shared metrics. Every leading glyph (device chip, system speaker, app icons, gear) sits in an
 /// `icon`-wide column at the same x, so the menu reads as one aligned list.
 enum Layout {
-    static let width: CGFloat = 372
-    static let icon: CGFloat = 28
-    static let inset: CGFloat = 10
-    static let row: CGFloat = 64
-    static let caption: CGFloat = 28
-    static let rowGap: CGFloat = 8
+    static let width: CGFloat = 312
+    static let icon: CGFloat = 22
+    static let inset: CGFloat = 6
+    static let row: CGFloat = 42
+    static let caption: CGFloat = 22
+    static let rowGap: CGFloat = 2
     static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
     static let level: CGFloat = 44
     static let volumeStep: Float = 0.05
@@ -33,7 +33,7 @@ struct MixerView: View {
     @FocusState private var menuFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 8) {
             header
             if store.permissionNeeded {
                 PermissionBanner(open: store.openAudioPrivacySettings)
@@ -44,9 +44,9 @@ struct MixerView: View {
             }
             MixerFooter(store: store)
         }
-        .padding(16)
+        .padding(10)
         .frame(width: Layout.width)
-        .glassPlate(cornerRadius: 28, interactive: true)
+        .floatingGlassPanel(cornerRadius: 22)
         .background(keyboardFocusAnchor)
         .background(MenuWindowChrome())
         .onAppear {
@@ -76,21 +76,21 @@ struct MixerView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             DeviceMenu(store: store)
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button(action: store.toggleSystemMute) {
                     Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.primary)
-                        .frame(width: Layout.icon, height: 28)
+                        .frame(width: Layout.icon, height: 22)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(store.systemMuted ? "Unmute" : "Mute")
                 .accessibilityLabel(store.systemMuted ? "Unmute system output" : "Mute system output")
                 Slider(value: Binding(get: { store.systemVolume }, set: store.setSystemVolume), in: 0...1)
-                    .controlSize(.regular)
+                    .controlSize(.small)
                     .tint(store.systemMuted ? .gray : nil)
                     .scrollWheelVolume(get: { store.systemVolume }, set: store.setSystemVolume)
                     .accessibilityLabel("System volume")
@@ -105,15 +105,9 @@ struct MixerView: View {
             .disabled(!store.canSetVolume)
             BluetoothStatus(bluetooth: store.bluetooth)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
-        .overlay {
-            if keyboardEngaged && focused == .system {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(.white.opacity(0.45), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .glassTile(cornerRadius: 14, highlighted: keyboardEngaged && focused == .system)
     }
 
     @ViewBuilder private var appList: some View {
@@ -476,9 +470,9 @@ private struct OthersCaption: View {
                     .frame(width: 12)
             }
             Text(collapsible ? "Other apps" : "Not playing")
-                .font(.subheadline)
+                .font(.caption)
             Text("\(count)")
-                .font(.subheadline.monospacedDigit())
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 0)
         }
@@ -507,12 +501,12 @@ private struct AppRow: View {
                 EQPanel(app: app, store: store, playing: app.isPlaying)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
         .frame(minHeight: Layout.row)
         .background {
             if focused || hovering {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(.white.opacity(focused ? 0.14 : 0.08))
             }
         }
@@ -525,7 +519,7 @@ private struct AppRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     Text(app.name)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(dimmed ? .secondary : .primary)
                         .lineLimit(1)
                         .help(app.name)
@@ -560,7 +554,7 @@ private struct AppRow: View {
                     get: { settings.volume },
                     set: { store.setVolume($0, for: app) }
                 ), in: 0...1)
-                .controlSize(.regular)
+                .controlSize(.small)
                 .tint(settings.muted ? .gray : nil)
                 .scrollWheelVolume(
                     get: { store.settings(for: app).volume },
@@ -730,9 +724,9 @@ private struct MixerFooter: View {
                 Spacer(minLength: 0)
                 Button { NSApplication.shared.terminate(nil) } label: {
                     Image(systemName: "power")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 22, height: 22)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -740,8 +734,7 @@ private struct MixerFooter: View {
                 .help("Quit AppleMix (⌘Q)")
                 .accessibilityLabel("Quit AppleMix")
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 2)
             if let error = store.loginError {
                 Text(error)
                     .font(.caption)
