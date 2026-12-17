@@ -185,3 +185,15 @@ final class AudioProcessMonitor {
   stays on "not playing" and a saved volume never starts a route. `kAudioProcessPropertyIsRunning` does
   notify, and `IsRunningOutput` has already updated inside that callback, so listen to both and keep reading
   `IsRunningOutput` as the playing flag.
+- **MediaRemote is send-only and blind for us (macOS 15.4+).** `MRMediaRemoteSendCommand` works but always
+  hits the system now-playing app; `MRMediaRemoteSendCommandToApp` ignores its bundle ID. The `GetNowPlaying*`
+  calls return nothing and the now-playing notifications never arrive. `MRNowPlayingRequest
+  .localNowPlayingPlayerPath` does answer, but only once per process (the value never updates), so
+  `MediaControls` reads it from a fresh `AppleMix --now-playing` child (~20 ms) on menu open and after
+  playback changes. Its `localIsPlaying`/`localPlaybackState` are stale; use Core Audio plus Spotify/Music's
+  distributed notifications. Web audio's now-playing client is a helper (`com.apple.WebKit.GPU`), so map it
+  with the responsible PID. Browsers register as now-playing a few seconds after audio starts, and Chrome
+  keeps its output running ~8 s after pause.
+- **Spotify/Music Apple Events need `com.apple.security.automation.apple-events`** under the hardened runtime,
+  plus `NSAppleEventsUsageDescription`. The first event blocks until the Automation prompt is answered, so send
+  off the main thread. Browser tab JavaScript over Apple Events is off by default in Chrome and Safari.
