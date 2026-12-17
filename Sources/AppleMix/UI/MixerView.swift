@@ -8,7 +8,11 @@ enum Layout {
     static let width: CGFloat = 312
     static let icon: CGFloat = 22
     static let inset: CGFloat = 6
-    static let row: CGFloat = 42
+    /// Panel padding is 10 and its corner 22, so inner tiles use 12 to stay concentric.
+    static let tileRadius: CGFloat = 12
+    static let line: CGFloat = 18
+    static let lineGap: CGFloat = 2
+    static let row: CGFloat = 2 * line + lineGap + 6
     static let caption: CGFloat = 22
     static let rowGap: CGFloat = 2
     static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
@@ -107,7 +111,7 @@ struct MixerView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .glassTile(cornerRadius: 14, highlighted: keyboardEngaged && focused == .system)
+        .glassTile(cornerRadius: Layout.tileRadius, highlighted: keyboardEngaged && focused == .system)
     }
 
     @ViewBuilder private var appList: some View {
@@ -466,13 +470,13 @@ private struct OthersCaption: View {
         HStack(spacing: 6) {
             if collapsible {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .frame(width: 12)
             }
             Text(collapsible ? "Other apps" : "Not playing")
-                .font(.caption)
+                .font(.system(size: 11, weight: .semibold))
             Text("\(count)")
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 0)
         }
@@ -501,75 +505,89 @@ private struct AppRow: View {
                 EQPanel(app: app, store: store, playing: app.isPlaying)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
+        .padding(.horizontal, Layout.inset + 2)
+        .padding(.vertical, 3)
         .frame(minHeight: Layout.row)
         .background {
             if focused || hovering {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Layout.tileRadius, style: .continuous)
                     .fill(.white.opacity(focused ? 0.14 : 0.08))
             }
         }
         .onHover { hovering = $0 }
     }
 
+    /// Two lines, like Control Center's sound tiles: name and row actions on top, slider and percent
+    /// below, so the slider keeps the full width. Row actions sit in the trailing cluster of line 1.
     private func row(_ settings: AppSettings) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             muteButton(muted: settings.muted)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text(app.name)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(dimmed ? .secondary : .primary)
-                        .lineLimit(1)
-                        .help(app.name)
-                    if settings.pinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Pinned")
-                    }
-                    if let uid = settings.deviceUID {
-                        let output = store.outputs.first { $0.uid == uid }
-                        Text(output?.name ?? "Disconnected")
-                            .font(.system(size: 9))
-                            .foregroundStyle(output == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
-                            .lineLimit(1)
-                    }
-                    if settings.boost > 1 {
-                        Text("×\(Int(settings.boost))")
-                            .font(.system(size: 10, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.orange)
-                            .help("Boosted \(Int(settings.boost))×")
-                    }
-                    if let error = store.errors[app.id] {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.orange)
-                            .help(error)
-                    }
-                    Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: Layout.lineGap) {
+                HStack(spacing: 4) {
+                    titleLine(settings)
+                        .opacity(settings.muted ? 0.55 : 1)
+                    Spacer(minLength: 4)
+                    eqButton(settings)
+                    AppOutputButton(store: store, app: app)
+                    AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
                 }
-                Slider(value: Binding(
-                    get: { settings.volume },
-                    set: { store.setVolume($0, for: app) }
-                ), in: 0...1)
-                .controlSize(.small)
-                .tint(settings.muted ? .gray : nil)
-                .dragOnlySlider()
-                .accessibilityLabel("\(app.name) volume")
-                .accessibilityValue(levelDescription(settings))
+                .frame(height: Layout.line)
+                HStack(spacing: 6) {
+                    Slider(value: Binding(
+                        get: { settings.volume },
+                        set: { store.setVolume($0, for: app) }
+                    ), in: 0...1)
+                    .controlSize(.small)
+                    .tint(settings.muted ? .gray : nil)
+                    .dragOnlySlider()
+                    .opacity(settings.muted ? 0.55 : 1)
+                    .accessibilityLabel("\(app.name) volume")
+                    .accessibilityValue(levelDescription(settings))
+                    EditablePercentage(
+                        value: settings.volume,
+                        buffer: percentBuffer,
+                        focused: focused,
+                        onCommit: { store.setVolume(Float($0) / 100, for: app) }
+                    )
+                }
+                .frame(height: Layout.line)
             }
-            .opacity(settings.muted ? 0.55 : 1)
-            EditablePercentage(
-                value: settings.volume,
-                buffer: percentBuffer,
-                focused: focused,
-                onCommit: { store.setVolume(Float($0) / 100, for: app) }
-            )
-            eqButton(settings)
-            AppOutputButton(store: store, app: app)
-            AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
+        }
+    }
+
+    private func titleLine(_ settings: AppSettings) -> some View {
+        HStack(spacing: 4) {
+            Text(app.name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(dimmed ? .secondary : .primary)
+                .lineLimit(1)
+                .layoutPriority(1)
+                .help(app.name)
+            if settings.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Pinned")
+            }
+            if let uid = settings.deviceUID {
+                let output = store.outputs.first { $0.uid == uid }
+                Text(output?.name ?? "Disconnected")
+                    .font(.system(size: 10))
+                    .foregroundStyle(output == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                    .lineLimit(1)
+            }
+            if settings.boost > 1 {
+                Text("×\(Int(settings.boost))")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.orange)
+                    .help("Boosted \(Int(settings.boost))×")
+            }
+            if let error = store.errors[app.id] {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                    .help(error)
+            }
         }
     }
 
@@ -585,7 +603,7 @@ private struct AppRow: View {
             Image(systemName: "slider.vertical.3")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(active ? AnyShapeStyle(.orange) : AnyShapeStyle(eqOpen ? .primary : .secondary))
-                .frame(width: 16, height: 22)
+                .frame(width: 16, height: Layout.line)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -677,7 +695,7 @@ private struct AppOptionsMenu: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(hovering ? .primary : .secondary)
-                .frame(width: 18, height: 22)
+                .frame(width: 18, height: Layout.line)
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -731,7 +749,7 @@ private struct MixerFooter: View {
                 .help("Quit AppleMix (⌘Q)")
                 .accessibilityLabel("Quit AppleMix")
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, Layout.inset + 2)
             if let error = store.loginError {
                 Text(error)
                     .font(.caption)

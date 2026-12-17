@@ -45,7 +45,7 @@ struct DeviceMenu: View {
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
             .padding(.trailing, 8)
@@ -124,7 +124,7 @@ struct AppOutputButton: View {
             Image(systemName: selected?.symbol ?? "speaker.wave.2")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(uid == nil ? AnyShapeStyle(.secondary) : (known ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange)))
-                .frame(width: 22, height: 22)
+                .frame(width: 20, height: Layout.line)
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)

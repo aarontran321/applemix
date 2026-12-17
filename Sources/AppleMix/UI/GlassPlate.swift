@@ -45,12 +45,14 @@ extension View {
 
 /// The menu window draws its own rim and shadow around the content's bounds, which shows up as a
 /// white outline around the glass. Clear the window so only the plate and its shadow are drawn.
+/// Also pins the window under the menu bar icon (see `MenuWindowAnchor`).
 struct MenuWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         NSView(frame: .zero)
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        let anchor = context.coordinator
         DispatchQueue.main.async {
             guard let window = nsView.window, let content = window.contentView else { return }
             window.isOpaque = false
@@ -60,6 +62,59 @@ struct MenuWindowChrome: NSViewRepresentable {
             content.layer?.backgroundColor = NSColor.clear.cgColor
             content.superview?.wantsLayer = true
             content.superview?.layer?.backgroundColor = NSColor.clear.cgColor
+            anchor.attach(to: window)
         }
+    }
+
+    func makeCoordinator() -> MenuWindowAnchor { MenuWindowAnchor() }
+}
+
+/// Places the glass like a native status-item menu: its left edge on the icon's left edge, a small
+/// gap under the menu bar, shifted left only when the screen's right edge would clip it.
+/// SwiftUI re-positions the `MenuBarExtra` window whenever the content size changes (and may
+/// center it on the icon), so the frame is re-applied after every resize or move.
+@MainActor
+final class MenuWindowAnchor {
+    static let gapBelowMenuBar: CGFloat = 5
+    static let screenMargin: CGFloat = 8
+
+    private weak var window: NSWindow?
+    private var observers: [NSObjectProtocol] = []
+    private var applying = false
+
+    func attach(to window: NSWindow) {
+        if self.window !== window {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = [NSWindow.didResizeNotification, NSWindow.didMoveNotification,
+                         NSWindow.didBecomeKeyNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.apply() }
+                }
+            }
+            self.window = window
+        }
+        apply()
+    }
+
+    private func apply() {
+        guard !applying, let window, let item = Self.statusItemFrame() else { return }
+        let screen = NSScreen.screens.first { $0.frame.intersects(item) } ?? window.screen
+        guard let visible = screen?.visibleFrame else { return }
+        let margin = GlassMetrics.shadowMargin
+        let size = window.frame.size
+        let maxX = visible.maxX - Self.screenMargin - size.width + margin
+        let minX = visible.minX + Self.screenMargin - margin
+        let x = max(minX, min(item.minX - margin, maxX))
+        let top = item.minY - Self.gapBelowMenuBar + margin
+        let origin = NSPoint(x: x.rounded(), y: (top - size.height).rounded())
+        guard abs(window.frame.origin.x - origin.x) > 0.5 || abs(window.frame.origin.y - origin.y) > 0.5 else { return }
+        applying = true
+        window.setFrameOrigin(origin)
+        applying = false
+    }
+
+    /// The menu bar icon's screen frame: the app's only status bar window.
+    private static func statusItemFrame() -> NSRect? {
+        NSApp.windows.first { $0.className.contains("NSStatusBarWindow") && $0.isVisible }?.frame
     }
 }
