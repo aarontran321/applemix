@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # AppleMix has no third-party code; the only outside code it builds with is
+  # the GitHub Actions in .github/workflows. This keeps their pins current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
