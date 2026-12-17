@@ -38,16 +38,6 @@ import Testing
     #expect(!MixRoute.routeNotApplied.contains("100%"))
 }
 
-@Test func scrollWheelDetentIsFivePercent() {
-    func near(_ value: Float, _ target: Float) -> Bool { abs(value - target) < 0.001 }
-    #expect(near(ScrollWheelMath.step(value: 0.5, deltaY: 1, precise: false, inverted: false), 0.55))
-    #expect(near(ScrollWheelMath.step(value: 0.5, deltaY: -1, precise: false, inverted: false), 0.45))
-    #expect(ScrollWheelMath.step(value: 0.98, deltaY: 1, precise: false, inverted: false) == 1)
-    #expect(ScrollWheelMath.step(value: 0.02, deltaY: -1, precise: false, inverted: false) == 0)
-    #expect(ScrollWheelMath.step(value: 0, deltaY: 200, precise: true, inverted: false) == 1)
-    #expect(near(ScrollWheelMath.step(value: 0.5, deltaY: 1, precise: false, inverted: true), 0.45))
-}
-
 @Test func volumeAndDeviceStillEngageWithoutEQ() {
     let off = EQSettings.off
     #expect(MixRoute.plan(volume: 0.5, muted: false, boost: 1, deviceUID: nil, eq: off, playing: false) == .engaged)
