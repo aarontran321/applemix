@@ -50,8 +50,8 @@ struct DeviceMenu: View {
             }
             .padding(.trailing, 8)
             .frame(height: 26)
-            .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(hovering ? AnyShapeStyle(Color.white.opacity(0.12)) : AnyShapeStyle(.clear),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
         .menuStyle(.button)

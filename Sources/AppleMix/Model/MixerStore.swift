@@ -310,10 +310,11 @@ final class MixerStore {
             return
         }
         // Pinned silent apps stay settable in the UI but must not grow a warm route.
+        // Saved curves stay in settings. While EQ is hidden, the route hears .off.
         engine.apply(key: app.id, processObjectIDs: app.processObjectIDs,
                      volume: value.volume, muted: value.muted,
                      boost: value.boost, deviceUID: value.deviceUID,
-                     eq: value.eq, playing: app.isPlaying)
+                     eq: EQFeature.surfaced ? value.eq : .off, playing: app.isPlaying)
     }
 
     private func syncApps() {
