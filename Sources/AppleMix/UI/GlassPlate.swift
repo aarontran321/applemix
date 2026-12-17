@@ -7,43 +7,47 @@ enum EQFeature {
     static let surfaced = false
 }
 
+enum GlassMetrics {
+    /// Transparent room around the plate so its shadow isn't clipped by the window edge.
+    static let shadowMargin: CGFloat = 8
+}
+
 extension View {
     /// A Liquid Glass plate on macOS 26, and a translucent stand-in on earlier systems.
+    /// No stroke: the glass draws its own edge highlight, and a drawn rim reads as an outline.
     @ViewBuilder func glassPlate(cornerRadius: CGFloat, interactive: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26, *) {
-            // Clear glass keeps the lens; regular reads as a solid settings card on a dark desktop.
-            let glass: Glass = interactive ? .clear.interactive() : .clear
+            let glass: Glass = interactive ? .regular.interactive() : .regular
             self.glassEffect(glass, in: shape)
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(0.7), .white.opacity(0.12)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1
-                    )
-                    .allowsHitTesting(false)
-                }
         } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay {
-                    shape.strokeBorder(.white.opacity(0.28), lineWidth: 0.6)
-                        .allowsHitTesting(false)
-                }
+            self.background(.regularMaterial, in: shape)
+        }
+    }
+
+    /// The floating panel: glass, plus a soft drop shadow that lifts it off the desktop.
+    func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
+        self
+            .glassPlate(cornerRadius: cornerRadius)
+            .shadow(color: .black.opacity(0.26), radius: 6, y: 3)
+            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+            .padding(GlassMetrics.shadowMargin)
+    }
+
+    /// A tile inside the panel: a faint lift, no border, so sections read as layers of one surface.
+    func glassTile(cornerRadius: CGFloat, highlighted: Bool = false) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.white.opacity(highlighted ? 0.14 : 0.07))
         }
     }
 }
 
-/// The menu window's own fill sits behind the plates and makes them look like gray settings cards.
-/// Clear it so the glass can sample the desktop.
+/// The menu window draws its own rim and shadow around the content's bounds, which shows up as a
+/// white outline around the glass. Clear the window so only the plate and its shadow are drawn.
 struct MenuWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
+        NSView(frame: .zero)
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
@@ -51,9 +55,11 @@ struct MenuWindowChrome: NSViewRepresentable {
             guard let window = nsView.window, let content = window.contentView else { return }
             window.isOpaque = false
             window.backgroundColor = .clear
-            window.hasShadow = true
+            window.hasShadow = false
             content.wantsLayer = true
             content.layer?.backgroundColor = NSColor.clear.cgColor
+            content.superview?.wantsLayer = true
+            content.superview?.layer?.backgroundColor = NSColor.clear.cgColor
         }
     }
 }
