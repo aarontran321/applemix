@@ -62,7 +62,7 @@ struct MixerView: View {
         }
         .onDisappear { menuVisible = false }
         .onChange(of: store.rows.filter(\.app.isPlaying).map(\.id)) {
-            if menuVisible { store.media.refresh() }
+            if menuVisible { store.media.refreshAfterPlaybackChange() }
         }
         .onChange(of: store.outputs) { store.bluetooth.refresh() }
         .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }

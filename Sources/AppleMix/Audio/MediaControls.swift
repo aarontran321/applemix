@@ -89,10 +89,17 @@ final class MediaControls {
         } else if let codes = Self.scriptable[app.id] {
             sendAppleEvent(command, codes: codes, to: app.id)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.refresh() }
+        refreshAfterPlaybackChange()
     }
 
-    /// Re-reads the now-playing app. Cheap (one ~20 ms child process); call on menu open.
+    /// Browsers register as now-playing up to a few seconds after their audio starts.
+    func refreshAfterPlaybackChange() {
+        for delay in [1.0, 4.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refresh() }
+        }
+    }
+
+    /// Re-reads the now-playing app with one short-lived child process; call on menu open.
     func refresh() {
         guard !reading, let executable = Bundle.main.executableURL else { return }
         reading = true

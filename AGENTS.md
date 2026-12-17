@@ -31,6 +31,7 @@ open build/AppleMix.app
 | `Audio/BluetoothDevices.swift` | Paired-but-disconnected AirPods/headphones; connect from the menu. |
 | `Audio/AudioPermission.swift` | TCC preflight/request (SPI via dlsym); relaunch once after grant. |
 | `Audio/CoreAudioUtils.swift` | Property helpers + `AudioListener` (C-proc listener: block listeners can't be reliably removed). |
+| `Audio/MediaControls.swift` | Row prev/play-pause/next: MediaRemote for the now-playing app, Apple Events for Spotify/Music. |
 | `Model/MixerStore.swift` | Observable state, per-app settings persisted in UserDefaults (`appSettings` JSON). |
 | `UI/MixerView.swift` | Menu content. |
 
