@@ -5,15 +5,16 @@ import SwiftUI
 /// Shared metrics. Every leading glyph (device chip, system speaker, app icons, gear) sits in an
 /// `icon`-wide column at the same x, so the menu reads as one aligned list.
 enum Layout {
-    static let width: CGFloat = 340
-    static let icon: CGFloat = 26
-    static let inset: CGFloat = 6
-    static let row: CGFloat = 44
-    static let caption: CGFloat = 26
-    static let maxList: CGFloat = 6 * row + caption
+    static let width: CGFloat = 372
+    static let icon: CGFloat = 28
+    static let inset: CGFloat = 10
+    static let row: CGFloat = 64
+    static let caption: CGFloat = 28
+    static let rowGap: CGFloat = 8
+    static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
     static let level: CGFloat = 44
     static let volumeStep: Float = 0.05
-    /// Expanded 10-band panel under one app row.
+    /// Expanded 10-band panel under one app row. Unused while the equalizer is backlogged.
     static let eqPanel: CGFloat = 200
 }
 
@@ -32,34 +33,22 @@ struct MixerView: View {
     @FocusState private var menuFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             header
             if store.permissionNeeded {
                 PermissionBanner(open: store.openAudioPrivacySettings)
             }
-            HStack {
-                Text("Apps")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                Spacer(minLength: 0)
-                if !store.ignoredApps.isEmpty {
-                    Text("\(store.ignoredApps.count) ignored")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal, Layout.inset + 2)
             appList
             if !store.ignoredApps.isEmpty {
                 ignoredCaption
             }
-            Divider()
             MixerFooter(store: store)
         }
-        .padding(12)
+        .padding(16)
         .frame(width: Layout.width)
+        .glassPlate(cornerRadius: 28, interactive: true)
         .background(keyboardFocusAnchor)
+        .background(MenuWindowChrome())
         .onAppear {
             store.menuOpened()
             menuFocused = true
@@ -87,21 +76,21 @@ struct MixerView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             DeviceMenu(store: store)
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Button(action: store.toggleSystemMute) {
                     Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(width: Layout.icon, height: 22)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: Layout.icon, height: 28)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(store.systemMuted ? "Unmute" : "Mute")
                 .accessibilityLabel(store.systemMuted ? "Unmute system output" : "Mute system output")
                 Slider(value: Binding(get: { store.systemVolume }, set: store.setSystemVolume), in: 0...1)
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .tint(store.systemMuted ? .gray : nil)
                     .scrollWheelVolume(get: { store.systemVolume }, set: store.setSystemVolume)
                     .accessibilityLabel("System volume")
@@ -113,16 +102,18 @@ struct MixerView: View {
                     onCommit: { store.setSystemVolume(Float($0) / 100) }
                 )
             }
-            .padding(4)
-            .background(keyboardEngaged && focused == .system
-                        ? AnyShapeStyle(.quaternary.opacity(0.7))
-                        : AnyShapeStyle(.clear),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .disabled(!store.canSetVolume)
             BluetoothStatus(bluetooth: store.bluetooth)
         }
-        .padding(Layout.inset)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .overlay {
+            if keyboardEngaged && focused == .system {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(0.45), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     @ViewBuilder private var appList: some View {
@@ -152,14 +143,16 @@ struct MixerView: View {
             let collapsible = !primary.isEmpty && !others.isEmpty
             let expanded = showOthers || !collapsible
             let visibleOthers = expanded ? others : []
-            let openEQ = (primary + visibleOthers).contains { $0.app.id == eqAppID }
+            let openEQ = EQFeature.surfaced && (primary + visibleOthers).contains { $0.app.id == eqAppID }
             let eqExtra: CGFloat = openEQ ? Layout.eqPanel + 8 : 0
-            let height = CGFloat(primary.count + visibleOthers.count) * Layout.row
+            let rowCount = primary.count + visibleOthers.count
+            let gaps = CGFloat(max(0, rowCount - 1)) * Layout.rowGap
+            let height = CGFloat(rowCount) * Layout.row + gaps
                 + (others.isEmpty || !collapsible ? 0 : Layout.caption)
                 + eqExtra
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: Layout.rowGap) {
                         ForEach(primary) { row in
                             AppRow(app: row.app, store: store,
                                    dimmed: !row.app.isPlaying,
@@ -227,6 +220,7 @@ struct MixerView: View {
     }
 
     private func toggleEQ(_ id: String) {
+        guard EQFeature.surfaced else { return }
         withAnimation(.easeOut(duration: 0.15)) {
             eqAppID = eqAppID == id ? nil : id
         }
@@ -475,16 +469,16 @@ private struct OthersCaption: View {
     }
 
     private var label: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             if collapsible {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .frame(width: 10)
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 12)
             }
             Text(collapsible ? "Other apps" : "Not playing")
-                .font(.caption.weight(.semibold))
+                .font(.subheadline)
             Text("\(count)")
-                .font(.caption.monospacedDigit())
+                .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 0)
         }
@@ -509,15 +503,19 @@ private struct AppRow: View {
         let settings = store.settings(for: app)
         VStack(alignment: .leading, spacing: 4) {
             row(settings)
-            if eqOpen {
+            if EQFeature.surfaced && eqOpen {
                 EQPanel(app: app, store: store, playing: app.isPlaying)
             }
         }
-        .padding(.leading, Layout.inset)
-        .padding(.trailing, 4)
-        .padding(.bottom, eqOpen ? 4 : 0)
-        .background(focused || hovering ? AnyShapeStyle(.quaternary.opacity(0.6)) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(minHeight: Layout.row)
+        .background {
+            if focused || hovering {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.white.opacity(focused ? 0.14 : 0.08))
+            }
+        }
         .onHover { hovering = $0 }
     }
 
@@ -527,7 +525,7 @@ private struct AppRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     Text(app.name)
-                        .font(.system(size: 13))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(dimmed ? .secondary : .primary)
                         .lineLimit(1)
                         .help(app.name)
@@ -562,7 +560,7 @@ private struct AppRow: View {
                     get: { settings.volume },
                     set: { store.setVolume($0, for: app) }
                 ), in: 0...1)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .tint(settings.muted ? .gray : nil)
                 .scrollWheelVolume(
                     get: { store.settings(for: app).volume },
@@ -582,10 +580,15 @@ private struct AppRow: View {
             AppOutputButton(store: store, app: app)
             AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
         }
-        .frame(height: Layout.row)
     }
 
-    private func eqButton(_ settings: AppSettings) -> some View {
+    @ViewBuilder private func eqButton(_ settings: AppSettings) -> some View {
+        if EQFeature.surfaced {
+            eqControl(settings)
+        }
+    }
+
+    private func eqControl(_ settings: AppSettings) -> some View {
         let active = settings.eq.affectsAudio
         return Button(action: onToggleEQ) {
             Image(systemName: "slider.vertical.3")
@@ -691,7 +694,7 @@ private struct AppOptionsMenu: View {
         .menuIndicator(.hidden)
         .help("Boost, pin, ignore, and reset")
         .accessibilityLabel("\(app.name) options")
-        .opacity(hovering ? 1 : 0.55)
+        .opacity(hovering ? 1 : 0.72)
     }
 }
 
@@ -721,25 +724,30 @@ private struct MixerFooter: View {
     @Bindable var store: MixerStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 settingsMenu
-                Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-                    .buttonStyle(.plain)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .keyboardShortcut("q", modifiers: .command)
-                    .help("Quit AppleMix (⌘Q)")
-                    .accessibilityLabel("Quit AppleMix")
-                    .padding(.trailing, Layout.inset + 2)
+                Spacer(minLength: 0)
+                Button { NSApplication.shared.terminate(nil) } label: {
+                    Image(systemName: "power")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("q", modifiers: .command)
+                .help("Quit AppleMix (⌘Q)")
+                .accessibilityLabel("Quit AppleMix")
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
             if let error = store.loginError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Layout.inset)
+                    .padding(.horizontal, 8)
             }
         }
     }
@@ -778,7 +786,6 @@ private struct MixerFooter: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .padding(.leading, Layout.inset)
         .help("Settings")
         .accessibilityLabel("Settings")
         .accessibilityValue(attention ? "Needs attention" : "")
