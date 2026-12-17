@@ -135,8 +135,8 @@ final class AudioProcessMonitor {
     }
 }
 
-fileprivate typealias ResponsiblePID = @convention(c) (pid_t) -> pid_t
-fileprivate let responsiblePID: ResponsiblePID? = {
+typealias ResponsiblePID = @convention(c) (pid_t) -> pid_t
+let responsiblePID: ResponsiblePID? = {
     // Darwin's RTLD_DEFAULT macro ((void *) -2) isn't imported into Swift.
     guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
     else { return nil }
