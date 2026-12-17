@@ -5,12 +5,11 @@ it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTa
 
 ## How per-app volume works
 
-An app at 100% that is **not playing** costs nothing. Every app that is *playing* gets a route ("warm route"),
-at unity gain if it is at 100%. This is what makes sliders seamless: moving a slider only changes the gain of a
-running route. Building a route on demand (tap + aggregate + IOProc start) mutes the app for a moment, which the
-user hears as a pause/glitch on the first slider move. A route at 100% for an app that stopped playing is
-released after a 30 s grace (`AudioEngine.idleGrace`), so pausing and resuming doesn't rebuild either.
-Warm routes are only created once the audio-capture permission is granted (no prompt just to pre-warm).
+An app at 100% (unmuted, unboosted, default device, unused EQ) is **not tapped**, playing or not.
+Core Audio plays it directly, so a closed menu with everything at 100% does no audio work and does not
+keep process-list listeners. Moving that app off 100% builds a route on demand (tap + aggregate + IOProc),
+which mutes the app for a moment on that first move. Below 100%, a tap that already clocked stays up
+through a pause so resume is not a new start. A silent app is never given a new tap.
 
 A route is:
 
@@ -24,7 +23,7 @@ A route is:
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
    then `AudioDeviceStart`. If that app's EQ is on and not flat, the same callback runs a 10-band
    peaking EQ on the samples it just wrote.
-4. When the app stops playing at 100%, the chain is torn down after the idle grace.
+4. An app returned to 100% drops the chain immediately. There is no unity tap and no idle-grace timer.
 
 Mute uses the same chain with gain 0 (simple, and avoids a second code path).
 
@@ -39,14 +38,12 @@ callback and swaps that pointer in on the tap's queue, between callbacks. Flat (
 
 That unused state stays inside the unity rule:
 
-- An app at 100% (unmuted, unboosted, default device) is **not** kept routed just because an EQ
-  exists and is off or flat. Playing apps still get the normal unity warm route; that route's
-  callback does not run the filters.
+- An app at 100% (unmuted, unboosted, default device) is **not** tapped, including when an EQ
+  exists and is off or flat.
 - An EQ that is on and not flat **does** keep a playing app routed at 100%, because otherwise the
   app would play with no processing. Moving a band only swaps coefficients on the route that is
   already running.
-- A silent app is not tapped for EQ. Settings are saved and applied the next time it plays. The
-  usual 30 s grace still covers a route that was already up.
+- A silent app is not tapped for EQ. Settings are saved and applied the next time it plays.
 
 When the default output device changes (headphones plugged in, AirPods connect), every active chain is rebuilt
 against the new device. When an app quits, its chain is destroyed. On app quit, everything is destroyed
@@ -98,8 +95,8 @@ import CoreAudio
 final class AudioEngine {
     init()
     /// Apply a volume to an app. `volume` is 0...1 linear UI value (engine maps it to a perceptual gain curve).
-    /// volume >= 1 && !muted && boost == 1 && deviceUID == nil && !playing → released after idleGrace.
-    /// The same mix while playing → unity-gain warm route, unless `eq` is on and not flat, which keeps the route.
+    /// volume >= 1 && !muted && boost == 1 && deviceUID == nil → no tap, playing or not,
+    /// unless `eq` is on and not flat while the app is playing, which keeps the route.
     /// Otherwise a chain exists with that gain. Off or flat EQ never changes this decision.
     /// Calling repeatedly with the same processObjectIDs only updates gain and EQ coefficients (no rebuild).
     /// A different processObjectIDs set rebuilds the tap.
@@ -145,8 +142,8 @@ final class AudioProcessMonitor {
 
 ## Lightweight rules
 
-- No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
-- No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
+- No polling timers. With the menu closed, process-list listeners exist only for apps that are not at 100%.
+- No audio work for an app at 100%. Below 100%, a tap waits until playback and is not started for a silent app.
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 
@@ -165,10 +162,10 @@ final class AudioProcessMonitor {
   route never counts as microphone use.
 - **Calls:** FaceTime/Phone audio is played by `avconferenced`, which is attributed to whichever call app is
   running. Tapping a call can affect echo cancellation on speakers; with headphones it is fine.
-- **Seamless sliders need warm routes.** Building a route mutes the app for ~100–300 ms (tap creation +
-  aggregate start). Verified with a gap counter in the IO block: with warm routes, 1 → 0.9 → 0.5 → 0.2 → 0 → 0.7×2
-  showed 0 gaps and exact gains. When measuring gain changes on a warm route, reset the peaks ~0.5 s after the
-  change, or the gain ramp from the previous value inflates the reading.
+- **100% is not a route.** The first move off 100% builds the tap and can mute the app for ~100–300 ms.
+  Further moves on an existing route only change gain. When measuring gain changes on a route that is
+  already running, reset the peaks ~0.5 s after the change, or the gain ramp from the previous value
+  inflates the reading.
 - **Never list or tap AppleMix itself** (or another AppleMix instance): its output is other apps' re-played audio.
 - **Ducking (why FaceTime below 100% sounded muted).** While a call (or AirPods hearing features) runs,
   `avconferenced` is a *ducker*: coreaudiod scales every other client on the device to 0.178 (-15 dB), and our

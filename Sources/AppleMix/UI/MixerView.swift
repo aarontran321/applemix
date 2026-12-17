@@ -54,6 +54,7 @@ struct MixerView: View {
             menuFocused = true
             resetKeyboard()
         }
+        .onDisappear { store.menuClosed() }
         .onChange(of: store.outputs) { store.bluetooth.refresh() }
         .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }
         .onKeyPress(phases: [.down, .repeat]) { handleKey($0) }

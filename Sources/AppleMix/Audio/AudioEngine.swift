@@ -18,23 +18,16 @@ final class AudioEngine {
     private var taps: [String: ProcessTap] = [:]
     /// How many times the current mix has been rebuilt because its output never clocked.
     private var routeAttempts: [String: Int] = [:]
-    private let outputs = OutputDevices()
+    /// Created with the first real route and dropped when nothing is routed, so an idle
+    /// menu-closed launch does not sit on the device-list listeners.
+    private var outputs: OutputDevices?
     private var rateListeners: [AudioObjectID: (listener: AudioListener, rate: Double)] = [:]
     private(set) var errors: [String: String] = [:]
     var onChange: (() -> Void)?
 
-    init() {
-        outputs.onChange = { [weak self] in self?.outputsChanged() }
-    }
-
-    /// Routes kept at unity for playing apps, so the first slider move is a gain change, not a
-    /// route build (building mutes the app while a device spins up: an audible pause). FineTune
-    /// does the same by tapping every active app. Idle unity routes are dropped after a grace period.
-    private var idleRemovals: [String: DispatchWorkItem] = [:]
-    private static let idleGrace: TimeInterval = 30
-
     /// `eq` that is off or flat does not change the unity rule. An EQ that is on and not flat
     /// keeps a playing app routed at 100% so the callback can run it. A silent app is not tapped for EQ.
+    /// An app left at 100% (unmuted, unboosted, default device, unused EQ) is not tapped at all.
     func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
                boost: Float, deviceUID: String?, eq: EQSettings = .off, playing: Bool = false) {
         let plan = MixRoute.plan(volume: volume, muted: muted, boost: boost, deviceUID: deviceUID,
@@ -49,30 +42,12 @@ final class AudioEngine {
             remove(key: key)
             return
         }
+        // 100% plays through Core Audio directly. A unity tap would run an IOProc for the
+        // whole time the app is audible, including while the menu is closed.
         if plan == .unity {
-            if !playing {
-                // Keep a warm route through short gaps (track changes), then let the app play directly.
-                // No new tap for a silent app, including one whose EQ is on.
-                guard taps[key] != nil else {
-                    remove(key: key)
-                    return
-                }
-                route(key: key, mix: Mix(processes: Set(processObjectIDs), gain: 1, deviceUID: nil, eq: eq))
-                if idleRemovals[key] == nil {
-                    let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
-                    idleRemovals[key] = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
-                }
-                return
-            }
-            // Never prompt for permission just to pre-warm an unused EQ or a 100% slider.
-            let status = AudioPermission.status
-            guard status == .authorized || status == .unavailable || taps[key] != nil else {
-                remove(key: key)
-                return
-            }
+            remove(key: key)
+            return
         }
-        idleRemovals.removeValue(forKey: key)?.cancel()
         let value = min(1, max(0, volume))
         let mix = Mix(processes: Set(processObjectIDs), gain: muted ? 0 : value * value * boost,
                       deviceUID: deviceUID, eq: eq)
@@ -81,8 +56,17 @@ final class AudioEngine {
         if errors[key] != oldError { onChange?() }
     }
 
+    private func outputList() -> OutputDevices {
+        if let outputs { return outputs }
+        let created = OutputDevices()
+        created.onChange = { [weak self] in self?.outputsChanged() }
+        outputs = created
+        return created
+    }
+
     private func route(key: String, mix: Mix, rebuild: Bool = false) {
         var mix = mix
+        let outputs = outputList()
         let selected = outputs.devices.first { $0.uid == mix.deviceUID }
         mix.output = selected?.id ?? outputs.defaultID
         var warning: String?
@@ -111,19 +95,18 @@ final class AudioEngine {
     }
 
     func remove(key: String) {
-        idleRemovals.removeValue(forKey: key)?.cancel()
         routeAttempts[key] = nil
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
+        if mixes.isEmpty { outputs = nil }
         if errors.removeValue(forKey: key) != nil { onChange?() }
     }
 
     func removeAll() {
-        idleRemovals.values.forEach { $0.cancel() }
-        idleRemovals.removeAll()
         mixes.removeAll()
         rateListeners.removeAll()
         taps.removeAll()
+        outputs = nil
         if !errors.isEmpty {
             errors.removeAll()
             onChange?()

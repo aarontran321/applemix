@@ -102,15 +102,39 @@ final class AudioListener {
     }
 
     /// Called on a Core Audio thread. Only the opaque pointer crosses threads.
+    /// One main-queue hop drains every listener that fired in the burst, instead of
+    /// waking the process once per property.
     nonisolated fileprivate static func fire(_ raw: UInt) {
+        listenerHop.lock.lock()
+        listenerHop.pending.append(raw)
+        let schedule = !listenerHop.queued
+        listenerHop.queued = true
+        listenerHop.lock.unlock()
+        guard schedule else { return }
         DispatchQueue.main.async {
+            listenerHop.lock.lock()
+            let batch = listenerHop.pending
+            listenerHop.pending.removeAll(keepingCapacity: true)
+            listenerHop.queued = false
+            listenerHop.lock.unlock()
             MainActor.assumeIsolated {
-                let box = Unmanaged<Box>.fromOpaque(UnsafeMutableRawPointer(bitPattern: raw)!).takeUnretainedValue()
-                if box.owner != nil { box.onChange() }
+                for raw in batch {
+                    let box = Unmanaged<Box>.fromOpaque(UnsafeMutableRawPointer(bitPattern: raw)!).takeUnretainedValue()
+                    if box.owner != nil { box.onChange() }
+                }
             }
         }
     }
 }
+
+/// Shared by every `AudioListener`. The HAL thread enqueues; one main hop drains the burst.
+private final class ListenerHop: @unchecked Sendable {
+    let lock = NSLock()
+    var queued = false
+    var pending: [UInt] = []
+}
+
+private let listenerHop = ListenerHop()
 
 private func audioListenerProc(_: AudioObjectID, _: UInt32, _: UnsafePointer<AudioObjectPropertyAddress>,
                                _ context: UnsafeMutableRawPointer?) -> OSStatus {
