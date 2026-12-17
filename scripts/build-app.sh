@@ -13,7 +13,7 @@ strip -x "$APP/Contents/MacOS/AppleMix" 2>/dev/null || true
 # Sign with a stable identity when available: macOS ties the System Audio Recording permission to the
 # signature, and an ad-hoc signature changes every build (re-prompting each time). Override with SIGN_ID.
 SIGN_ID=${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/{print $2; exit}')}
-codesign --force --sign "${SIGN_ID:--}" --options runtime "$APP"
+codesign --force --sign "${SIGN_ID:--}" --options runtime --entitlements Resources/AppleMix.entitlements "$APP"
 echo "Signed with: ${SIGN_ID:-ad-hoc}"
 echo "Built $APP ($(du -sh "$APP" | cut -f1))"
 if [[ "${1:-}" == "--install" ]]; then

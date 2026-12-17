@@ -56,6 +56,7 @@ final class MixerStore {
     private let output = OutputDevice()
     private let outputDevices = OutputDevices()
     let bluetooth = BluetoothDevices()
+    let media = MediaControls()
     private static let settingsKey = "appSettings"
     private static let playingKey = "showOnlyPlaying"
     private static let ignoredKey = "ignoredApps"
@@ -394,6 +395,7 @@ final class MixerStore {
     /// Called when the menu opens: picks up a permission granted in System Settings meanwhile.
     func menuOpened() {
         bluetooth.refresh()
+        media.refresh()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }
     }

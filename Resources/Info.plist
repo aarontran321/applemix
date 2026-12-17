@@ -13,6 +13,8 @@
     <key>LSUIElement</key><true/>
     <key>NSAudioCaptureUsageDescription</key>
     <string>AppleMix routes each app's audio through its own volume control so you can set per-app levels. Audio never leaves your Mac.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>AppleMix sends play, pause, and skip to Spotify and Music when you use the buttons in their rows.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>AppleMix lists your paired AirPods and headphones so you can connect them from the menu bar.</string>
 </dict>

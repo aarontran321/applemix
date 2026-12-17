@@ -1,8 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Menu bar-only app (LSUIElement): a speaker icon in the menu bar that opens the per-app mixer.
 @main
+enum Main {
+    static func main() {
+        if CommandLine.arguments.contains(NowPlayingProbe.flag) { NowPlayingProbe.run() }
+        AppleMixApp.main()
+    }
+}
+
+/// Menu bar-only app (LSUIElement): a speaker icon in the menu bar that opens the per-app mixer.
 struct AppleMixApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 

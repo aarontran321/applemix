@@ -34,6 +34,7 @@ struct MixerView: View {
     @State private var keyboardEngaged = false
     @State private var percentBuffer: String?
     @State private var eqAppID: String?
+    @State private var menuVisible = false
     @FocusState private var menuFocused: Bool
 
     var body: some View {
@@ -57,6 +58,11 @@ struct MixerView: View {
             store.menuOpened()
             menuFocused = true
             resetKeyboard()
+            menuVisible = true
+        }
+        .onDisappear { menuVisible = false }
+        .onChange(of: store.rows.filter(\.app.isPlaying).map(\.id)) {
+            if menuVisible { store.media.refresh() }
         }
         .onChange(of: store.outputs) { store.bluetooth.refresh() }
         .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }
@@ -528,6 +534,9 @@ private struct AppRow: View {
                         .opacity(settings.muted ? 0.55 : 1)
                     Spacer(minLength: 4)
                     eqButton(settings)
+                    if store.media.supports(app) {
+                        MediaButtons(app: app, media: store.media, hovering: hovering || focused)
+                    }
                     AppOutputButton(store: store, app: app)
                     AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
                 }
@@ -662,6 +671,38 @@ private struct AppRow: View {
         guard let icon else { return NSWorkspace.shared.icon(for: .application) }
         icons.setObject(icon, forKey: key)
         return icon
+    }
+}
+
+private struct MediaButtons: View {
+    let app: AudioApp
+    let media: MediaControls
+    let hovering: Bool
+
+    var body: some View {
+        let playing = media.isPlaying(app)
+        HStack(spacing: 0) {
+            button("backward.fill", label: "Previous track") { media.send(.previous, to: app) }
+            button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play") {
+                media.send(.togglePlayPause, to: app)
+            }
+            button("forward.fill", label: "Next track") { media.send(.next, to: app) }
+        }
+        .fixedSize()
+        .layoutPriority(1)
+    }
+
+    private func button(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .frame(width: 18, height: Layout.line)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel("\(label), \(app.name)")
     }
 }
 
