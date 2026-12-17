@@ -18,14 +18,12 @@ final class AudioEngine {
     private var taps: [String: ProcessTap] = [:]
     /// How many times the current mix has been rebuilt because its output never clocked.
     private var routeAttempts: [String: Int] = [:]
-    private let outputs = OutputDevices()
+    /// Created with the first real route and dropped when nothing is routed, so an idle
+    /// menu-closed launch does not sit on the device-list listeners.
+    private var outputs: OutputDevices?
     private var rateListeners: [AudioObjectID: (listener: AudioListener, rate: Double)] = [:]
     private(set) var errors: [String: String] = [:]
     var onChange: (() -> Void)?
-
-    init() {
-        outputs.onChange = { [weak self] in self?.outputsChanged() }
-    }
 
     /// A route that is no longer needed (back at 100%, or its app stopped playing) is kept for a
     /// grace period so a quick change back is only a gain change, then released. Apps at 100%
@@ -54,7 +52,7 @@ final class AudioEngine {
             // No new tap at 100%. A route that exists plays at unity until the grace ends.
             // Moving back to the default device is a rebuild anyway, so let the app play directly now.
             guard taps[key] != nil, mixes[key]?.processes == processes,
-                  mixes[key]?.output == outputs.defaultID else {
+                  mixes[key]?.output == outputs?.defaultID else {
                 remove(key: key)
                 return
             }
@@ -93,8 +91,17 @@ final class AudioEngine {
                                  deviceUID: deviceUID, eq: eq))
     }
 
+    private func outputList() -> OutputDevices {
+        if let outputs { return outputs }
+        let created = OutputDevices()
+        created.onChange = { [weak self] in self?.outputsChanged() }
+        outputs = created
+        return created
+    }
+
     private func route(key: String, mix: Mix, rebuild: Bool = false) {
         var mix = mix
+        let outputs = outputList()
         let selected = outputs.devices.first { $0.uid == mix.deviceUID }
         mix.output = selected?.id ?? outputs.defaultID
         var warning: String?
@@ -127,6 +134,7 @@ final class AudioEngine {
         routeAttempts[key] = nil
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
+        if mixes.isEmpty { outputs = nil }
         if errors.removeValue(forKey: key) != nil { onChange?() }
     }
 
@@ -136,6 +144,7 @@ final class AudioEngine {
         mixes.removeAll()
         rateListeners.removeAll()
         taps.removeAll()
+        outputs = nil
         if !errors.isEmpty {
             errors.removeAll()
             onChange?()

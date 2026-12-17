@@ -55,6 +55,6 @@ Gotchas:
 
 ## Conventions
 
-- No polling timers: everything is driven by Core Audio listeners / NSWorkspace notifications.
-- Keep it light: ~17 MB footprint, 0% CPU idle, no work for apps that aren't playing.
+- No polling timers. With the menu closed, process and device listeners stay up only for apps that are not at 100%.
+- Keep it light: ~17 MB footprint, 0% CPU idle, no tap for an app at 100%.
 - Don't commit `build/`, `.build/`.

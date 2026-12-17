@@ -20,7 +20,7 @@ A route is:
    sub-device is the current default output device and whose tap list contains the tap
    (`kAudioAggregateDeviceTapListKey`, `kAudioSubTapDriftCompensationKey = 1`,
    `kAudioAggregateDeviceTapAutoStartKey = 1`).
-3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`) on the aggregate device that copies the tap's
+3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`, on the device thread) that copies the tap's
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
    then `AudioDeviceStart`. If that app's EQ is on and not flat, the same callback runs a 10-band
    peaking EQ on the samples it just wrote.
@@ -145,7 +145,7 @@ final class AudioProcessMonitor {
 
 ## Lightweight rules
 
-- No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
+- No polling timers. With the menu closed, process-list and device-list listeners exist only for apps that are not at 100%. Login status is read when the menu opens.
 - No audio work for an app at 100% (a route left over from a mix is released 30 s after it returns to 100% or pauses).
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
@@ -158,9 +158,10 @@ final class AudioProcessMonitor {
   `scripts/build-app.sh` therefore signs with the first Apple Development / Developer ID identity it finds.
 - **A grant applies to processes launched after it.** Taps created before the grant stay attenuated, so the
   app relaunches itself once when permission is first granted.
-- **Bluetooth:** tap drift compensation is off for Bluetooth outputs (tap and output share the BT clock;
-  compensation causes periodic crackle). When the output's nominal sample rate changes (A2DP ↔ hands-free
-  as a call starts/ends) every route is rebuilt, because a running aggregate can't follow a rate change.
+- **Shared clock:** drift compensation is off when the tap and the output already share a clock
+  (built-in, and Bluetooth, where compensation crackles). USB and HDMI keep it. When the output's
+  nominal sample rate changes (A2DP ↔ hands-free as a call starts/ends) every route is rebuilt,
+  because a running aggregate can't follow a rate change.
 - **Hardware inputs** of the output device are marked unused (`kAudioDevicePropertyIOProcStreamUsage`) so the
   route never counts as microphone use.
 - **Calls:** FaceTime/Phone audio is played by `avconferenced`, which is attributed to whichever call app is
