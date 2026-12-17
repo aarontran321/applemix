@@ -88,15 +88,8 @@ final class ProcessTap {
         try checkAudio(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregateID),
                        "Could not create audio output route")
 
-        // Fewer, larger buffers: the samples are the same, the HAL wakes less often. 2048 frames
-        // at 48 kHz is ~43 ms, still one click-free ramp per buffer. Ignored if the device refuses.
-        let preferred: UInt32 = 2048
-        if let range = try? aggregateID.getProperty(kAudioDevicePropertyBufferFrameSizeRange,
-                                                    default: AudioValueRange(mMinimum: 0, mMaximum: 0)),
-           range.mMaximum >= range.mMinimum, range.mMaximum > 0 {
-            let frames = UInt32(min(range.mMaximum, max(range.mMinimum, Double(preferred))))
-            try? aggregateID.setProperty(kAudioDevicePropertyBufferFrameSize, value: frames)
-        }
+        // Leave the device buffer alone. 2048 frames is ~43 ms at 48 kHz against ~10 ms at 512,
+        // which is a late start and a longer ramp. The default stays.
 
         // Route to the device's configured stereo pair (1-based; e.g. 3/4 on some interfaces).
         // The aggregate has a single output sub-device, so its channel numbering matches.
