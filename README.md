@@ -57,7 +57,6 @@ Or open it, click **Done**, then go to **System Settings → Privacy & Security*
 The mixer is a glass panel under the menu bar icon. Each app row has the name and controls on top, and the slider underneath.
 
 - **A slider per app.** Each app making sound gets its own volume, independent of the others and of the system volume. Drag the slider. The scroll wheel scrolls the list.
-- **A peak meter on a routed row.** While the mixer is open, a turned-down app shows the level its route already sees. An app at 100% has no route, so its meter stays blank.
 - **Mute by clicking the app's icon.** Click it again to unmute.
 - **Playback buttons.** Previous, play/pause and next sit in one capsule beside the name of the app macOS is treating as now playing (a browser, Podcasts, and so on). Spotify and Music always show the buttons. The first click on Spotify or Music asks once for Automation access.
 - **Boost.** The row's **⋯** menu can push a quiet app to 2×, 3× or 4×, with a limiter so it doesn't clip.
