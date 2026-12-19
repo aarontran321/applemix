@@ -11,6 +11,7 @@ a minor bump may change how things look or behave.
 - Pausing or muting an app from the mixer keeps its row, with play, so you can resume there. The row leaves after it has been idle for a while, or when the app quits. Apps that stop on their own do not stay. Ignore still hides the app.
 - Mixer rows do not show a peak meter. A 100% app has no tap, so a meter cannot appear on every row without tapping just to draw one.
 - AppleMix is MIT licensed.
+- FaceTime and Phone each keep their own mixer row. A live call stays on the app that owns it, and Zoom, Teams, and other call apps keep their own rows.
 
 ## [0.1.0] — 2026-12-19
 
