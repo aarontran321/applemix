@@ -43,6 +43,7 @@ struct MixerView: View {
     @State private var percentBuffer: String?
     @State private var eqAppID: String?
     @State private var menuVisible = false
+    @State private var headerHovering = false
     @FocusState private var menuFocused: Bool
 
     var body: some View {
@@ -57,9 +58,6 @@ struct MixerView: View {
                 ignoredCaption
             }
             MixerFooter(store: store)
-                .padding(.horizontal, Layout.tilePadH)
-                .padding(.vertical, 6)
-                .glassTile(cornerRadius: Layout.tileRadius, kind: .footer)
         }
         .padding(12)
         .frame(width: Layout.width)
@@ -132,7 +130,12 @@ struct MixerView: View {
         }
         .padding(.horizontal, Layout.tilePadH)
         .padding(.vertical, Layout.tilePadV)
-        .glassTile(cornerRadius: Layout.tileRadius, kind: .header, highlighted: keyboardEngaged && focused == .system)
+        .glassTile(
+            cornerRadius: Layout.tileRadius,
+            kind: .header,
+            highlighted: headerHovering || (keyboardEngaged && focused == .system)
+        )
+        .onHover { headerHovering = $0 }
     }
 
     @ViewBuilder private var appList: some View {
@@ -831,7 +834,7 @@ private struct MixerFooter: View {
                 settingsMenu
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, Layout.inset + 2)
             .background {
                 Button("Quit Apple Mix") { NSApp.terminate(nil) }
                     .keyboardShortcut("q", modifiers: .command)

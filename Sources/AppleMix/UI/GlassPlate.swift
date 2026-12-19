@@ -15,7 +15,6 @@ enum GlassMetrics {
 enum GlassTileKind {
     case header
     case row
-    case footer
 }
 
 extension View {
@@ -55,8 +54,9 @@ extension View {
             .clipShape(shape)
     }
 
-    /// Soft inset card inside the panel. Enough lift to read as a section,
-    /// still light enough that the panel glass and wallpaper show through.
+    /// Soft inset card inside the panel. Resting lift is only a little clearer
+    /// than a faint wash, so the panel glass and wallpaper still show through.
+    /// Hover and focus use the stronger highlight.
     func glassTile(cornerRadius: CGFloat, kind: GlassTileKind = .row, highlighted: Bool = false) -> some View {
         background {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -67,11 +67,9 @@ extension View {
     private func tileOpacity(kind: GlassTileKind, highlighted: Bool) -> Double {
         switch kind {
         case .header:
-            return highlighted ? 0.11 : 0.08
+            return highlighted ? 0.10 : 0.035
         case .row:
-            return highlighted ? 0.14 : 0.11
-        case .footer:
-            return highlighted ? 0.11 : 0.08
+            return highlighted ? 0.13 : 0.055
         }
     }
 }
