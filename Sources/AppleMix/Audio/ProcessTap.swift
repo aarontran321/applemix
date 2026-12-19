@@ -91,8 +91,11 @@ final class ProcessTap {
         try checkAudio(AudioDeviceStart(aggregateID, ioProc), "Could not start audio output")
     }
 
+    /// IO callback count. Read without the tap queue so a stuck IO thread cannot freeze the checker.
+    var callbackCount: UInt32 { callbacks.pointee }
+
     /// True once the device has called the IO block at least once.
-    var isRunning: Bool { queue.sync { callbacks.pointee > 0 } }
+    var isRunning: Bool { callbackCount > 0 }
 
     func setGain(_ gain: Float) {
         // Serialize the write with callbacks without locking or dispatching from the IO block.

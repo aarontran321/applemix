@@ -38,6 +38,13 @@ import Testing
     #expect(!MixRoute.routeNotApplied.contains("100%"))
 }
 
+@Test func frozenTapCallbacksCountAsAStall() {
+    #expect(!MixRoute.tapStalled(started: false, previous: 0, current: 0))
+    #expect(!MixRoute.tapStalled(started: true, previous: 4, current: 5))
+    #expect(MixRoute.tapStalled(started: true, previous: 12, current: 12))
+    #expect(!MixRoute.routeStalled.contains("100%"))
+}
+
 @Test func volumeAndDeviceStillEngageWithoutEQ() {
     let off = EQSettings.off
     #expect(MixRoute.plan(volume: 0.5, muted: false, boost: 1, deviceUID: nil, eq: off, playing: false) == .engaged)

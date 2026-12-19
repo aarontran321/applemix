@@ -5,12 +5,12 @@ it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTa
 
 ## How per-app volume works
 
-An app at 100% that is **not playing** costs nothing. Every app that is *playing* gets a route ("warm route"),
-at unity gain if it is at 100%. This is what makes sliders seamless: moving a slider only changes the gain of a
-running route. Building a route on demand (tap + aggregate + IOProc start) mutes the app for a moment, which the
-user hears as a pause/glitch on the first slider move. A route at 100% for an app that stopped playing is
-released after a 30 s grace (`AudioEngine.idleGrace`), so pausing and resuming doesn't rebuild either.
-Warm routes are only created once the audio-capture permission is granted (no prompt just to pre-warm).
+An app at 100% costs nothing: it is not tapped, so it plays straight to the output device.
+A route starts when the slider, mute, boost, a chosen device, or a shaping EQ needs one.
+Building a route mutes the app for a moment, which the user hears as a pause on the first slider move.
+A route that is no longer needed is released after a 30 s grace (`AudioEngine.idleGrace`).
+If a running tap stops receiving IO callbacks, the engine drops it so the muted app plays directly
+instead of staying silent.
 
 A route is:
 
@@ -40,7 +40,7 @@ callback and swaps that pointer in on the tap's queue, between callbacks. Flat (
 That unused state stays inside the unity rule:
 
 - An app at 100% (unmuted, unboosted, default device) is **not** kept routed just because an EQ
-  exists and is off or flat. Playing apps still get the normal unity warm route; that route's
+  exists and is off or flat. Playing apps at 100% stay untapped; a leftover warm route's
   callback does not run the filters.
 - An EQ that is on and not flat **does** keep a playing app routed at 100%, because otherwise the
   app would play with no processing. Moving a band only swaps coefficients on the route that is

@@ -18,6 +18,16 @@ final class AudioEngine {
     private var taps: [String: ProcessTap] = [:]
     /// How many times the current mix has been rebuilt because its output never clocked.
     private var routeAttempts: [String: Int] = [:]
+    /// Last IO callback count seen for a running tap. A frozen count means the tap stalled.
+    private var lastCallbacks: [String: UInt32] = [:]
+    /// Consecutive watchdog ticks with no new callback after the tap had started.
+    private var stallTicks: [String: Int] = [:]
+    /// Keys whose tap stalled. Held untapped so the app plays directly until a retry.
+    private var stalled: Set<String> = []
+    private var watchdog: DispatchWorkItem?
+    private static let watchdogInterval: TimeInterval = 1
+    /// Two missed seconds after the route had been clocking.
+    private static let stallLimit = 2
     private let outputs = OutputDevices()
     private var rateListeners: [AudioObjectID: (listener: AudioListener, rate: Double)] = [:]
     private(set) var errors: [String: String] = [:]
@@ -49,6 +59,22 @@ final class AudioEngine {
             remove(key: key)
             return
         }
+        if stalled.contains(key) {
+            // A stalled tap already dropped. Leave the app playing directly until retryFailed
+            // or the user changes this row's mix.
+            if plan == .unity {
+                remove(key: key)
+                return
+            }
+            let value = min(1, max(0, volume))
+            let mix = Mix(processes: Set(processObjectIDs), gain: muted ? 0 : value * value * boost,
+                          deviceUID: deviceUID, eq: eq)
+            if let previous = mixes[key], previous.processes == mix.processes, previous.gain == mix.gain,
+               previous.deviceUID == mix.deviceUID, previous.eq == mix.eq {
+                return
+            }
+            stalled.remove(key)
+        }
         if plan == .unity {
             if !playing {
                 // Keep a warm route through short gaps (track changes), then let the app play directly.
@@ -65,12 +91,19 @@ final class AudioEngine {
                 }
                 return
             }
-            // Never prompt for permission just to pre-warm an unused EQ or a 100% slider.
-            let status = AudioPermission.status
-            guard status == .authorized || status == .unavailable || taps[key] != nil else {
+            // Apps at 100% play straight to the device. A leftover warm route is released
+            // after the idle grace so a stall cannot keep a unity app muted.
+            guard taps[key] != nil else {
                 remove(key: key)
                 return
             }
+            route(key: key, mix: Mix(processes: Set(processObjectIDs), gain: 1, deviceUID: nil, eq: eq))
+            if idleRemovals[key] == nil {
+                let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
+                idleRemovals[key] = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleGrace, execute: work)
+            }
+            return
         }
         idleRemovals.removeValue(forKey: key)?.cancel()
         let value = min(1, max(0, volume))
@@ -113,8 +146,12 @@ final class AudioEngine {
     func remove(key: String) {
         idleRemovals.removeValue(forKey: key)?.cancel()
         routeAttempts[key] = nil
+        lastCallbacks[key] = nil
+        stallTicks[key] = nil
+        stalled.remove(key)
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
+        if taps.isEmpty { stopWatchdog() }
         if errors.removeValue(forKey: key) != nil { onChange?() }
     }
 
@@ -124,6 +161,10 @@ final class AudioEngine {
         mixes.removeAll()
         rateListeners.removeAll()
         taps.removeAll()
+        lastCallbacks.removeAll()
+        stallTicks.removeAll()
+        stalled.removeAll()
+        stopWatchdog()
         if !errors.isEmpty {
             errors.removeAll()
             onChange?()
@@ -179,8 +220,11 @@ final class AudioEngine {
         do {
             let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain, eq: mix.eq)
             taps[key] = tap
+            lastCallbacks[key] = tap.callbackCount
+            stallTicks[key] = 0
             errors[key] = warning
             verify(key: key, tap: tap)
+            armWatchdog()
         } catch {
             errors[key] = error.localizedDescription
         }
@@ -204,9 +248,53 @@ final class AudioEngine {
             }
             self.routeAttempts[key] = nil
             self.taps[key] = nil
+            self.lastCallbacks[key] = nil
+            self.stallTicks[key] = nil
+            if self.taps.isEmpty { self.stopWatchdog() }
             self.errors[key] = MixRoute.routeNotApplied
             self.onChange?()
         }
+    }
+
+    /// A tap that started and then stopped clocking leaves the app muted with no replacement
+    /// audio. Drop it so the app plays directly. Do not rebuild immediately: the same stall
+    /// would mute the app again.
+    private func armWatchdog() {
+        guard watchdog == nil, !taps.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in self?.checkStalls() }
+        watchdog = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.watchdogInterval, execute: work)
+    }
+
+    private func stopWatchdog() {
+        watchdog?.cancel()
+        watchdog = nil
+    }
+
+    private func checkStalls() {
+        watchdog = nil
+        let oldErrors = errors
+        for (key, tap) in taps {
+            let current = tap.callbackCount
+            let previous = lastCallbacks[key] ?? current
+            if MixRoute.tapStalled(started: tap.isRunning, previous: previous, current: current) {
+                let ticks = stallTicks[key, default: 0] + 1
+                stallTicks[key] = ticks
+                if ticks >= Self.stallLimit {
+                    taps[key] = nil
+                    lastCallbacks[key] = nil
+                    stallTicks[key] = nil
+                    stalled.insert(key)
+                    errors[key] = MixRoute.routeStalled
+                    if taps.isEmpty { stopWatchdog() }
+                }
+            } else {
+                stallTicks[key] = 0
+                lastCallbacks[key] = current
+            }
+        }
+        if errors != oldErrors { onChange?() }
+        if !taps.isEmpty { armWatchdog() }
     }
 
     private func requestPermission() {
@@ -232,6 +320,7 @@ final class AudioEngine {
     /// Re-attempt routes that failed (e.g. after the user enables permission in System Settings).
     func retryFailed() {
         let oldErrors = errors
+        stalled.removeAll()
         for (key, mix) in mixes where taps[key] == nil { route(key: key, mix: mix) }
         if errors != oldErrors { onChange?() }
     }

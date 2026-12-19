@@ -36,6 +36,6 @@ stores audio; it only re-plays each app's sound at your chosen level.
 - Media buttons for apps other than Spotify and Music appear only while that app is the system's
   now-playing app (the one the keyboard play key controls); macOS doesn't let other apps target the rest.
 - A turned-down app keeps a small passthrough running while it is open, even when paused. Apps at 100%
-  keep one while playing, released 30 s after they stop.
+  play straight to the output and are not tapped.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
