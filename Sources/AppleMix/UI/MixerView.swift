@@ -57,6 +57,9 @@ struct MixerView: View {
                 ignoredCaption
             }
             MixerFooter(store: store)
+                .padding(.horizontal, Layout.tilePadH)
+                .padding(.vertical, 6)
+                .glassTile(cornerRadius: Layout.tileRadius, kind: .footer)
         }
         .padding(12)
         .frame(width: Layout.width)
@@ -828,7 +831,7 @@ private struct MixerFooter: View {
                 settingsMenu
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, Layout.inset + 2)
+            .padding(.horizontal, 2)
             .background {
                 Button("Quit Apple Mix") { NSApp.terminate(nil) }
                     .keyboardShortcut("q", modifiers: .command)
