@@ -9,7 +9,7 @@ Turn the music down and the call up, right from the menu bar.
 
 <a href="#get-started"><img src="docs/download.svg" width="260" alt="Download AppleMix for Mac"></a>
 
-Free and open source · macOS 14.4 or later · Apple silicon and Intel
+Free and open source · MIT License · macOS 14.4 or later · Apple silicon and Intel
 
 [Get started](#get-started) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting) · [Privacy](#security-and-privacy) · [All releases](https://github.com/aarontran321/applemix/releases)
 
@@ -147,6 +147,10 @@ Signing and notarization use these optional repository secrets. Without a certif
 | `MACOS_CERTIFICATE_PASSWORD` | The password of that `.p12` |
 | `MACOS_SIGN_ID` | Optional: the identity name, e.g. `Developer ID Application: Name (TEAMID)`. Detected from the certificate if unset |
 | `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Optional: notarize with `notarytool`. Needs a Developer ID Application certificate; skipped otherwise |
+
+## License
+
+AppleMix is available under the [MIT License](LICENSE).
 
 [![CI](https://github.com/aarontran321/applemix/actions/workflows/ci.yml/badge.svg)](https://github.com/aarontran321/applemix/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/aarontran321/applemix)](https://github.com/aarontran321/applemix/releases/latest)

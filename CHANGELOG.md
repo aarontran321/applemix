@@ -10,6 +10,7 @@ a minor bump may change how things look or behave.
 - A failed audio route shows its sentence on the app row and dims the slider.
 - Pausing or muting an app from the mixer keeps its row, with play, so you can resume there. The row leaves after it has been idle for a while, or when the app quits. Apps that stop on their own do not stay. Ignore still hides the app.
 - Each routed app row shows a peak meter while the mixer is open. The meter reads the route that app already has and never starts a tap.
+- AppleMix is MIT licensed.
 
 ## [0.1.0] — 2026-12-19
 
