@@ -460,10 +460,10 @@ struct VolumeReadout: View {
         HStack(spacing: 0) {
             Text(display)
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(buffer != nil || focused ? .primary : .secondary)
+                .foregroundStyle(.primary.opacity(buffer != nil || focused ? 1 : 0.86))
             Text("%")
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(buffer != nil || focused ? .primary : .secondary)
+                .foregroundStyle(.primary.opacity(buffer != nil || focused ? 1 : 0.86))
         }
         .padding(.horizontal, 2)
         .frame(height: 20)
@@ -718,10 +718,6 @@ private struct MediaButtons: View {
             }
         }
         .padding(.horizontal, 3)
-        .background {
-            Capsule(style: .continuous)
-                .fill(.white.opacity(hovering ? 0.16 : 0.11))
-        }
         .fixedSize()
         .layoutPriority(2)
         .accessibilityElement(children: .contain)
@@ -893,7 +889,6 @@ private struct MixerFooter: View {
                     }
                 }
                 .frame(width: 18, height: 18)
-                .background(Circle().fill(.white.opacity(0.14)))
                 .contentShape(Rectangle())
         }
         .help("Settings")

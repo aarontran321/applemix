@@ -26,14 +26,11 @@ extension View {
     }
 
     /// One rounded liquid-glass panel, like the macOS volume HUD. Clear glass
-    /// over a behind-window blur, so the desktop shows through and the mixer
-    /// takes color from what is behind it. No inner cards and no drawn rim.
+    /// so the desktop shows through the whole panel and the mixer takes color
+    /// from what is behind it. No inner cards and no drawn rim.
     func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return self
-            .background {
-                DesktopGlass(cornerRadius: cornerRadius)
-            }
             .glassPlate(cornerRadius: cornerRadius)
             .clipShape(shape)
             .padding(GlassMetrics.shadowMargin)
@@ -124,33 +121,6 @@ struct MenuWindowChrome: NSViewRepresentable {
             transform: nil
         )
         layer.mask = mask
-    }
-}
-
-/// Behind-window blur so the mixer takes color from the desktop under the glass.
-private struct DesktopGlass: NSViewRepresentable {
-    let cornerRadius: CGFloat
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.isEmphasized = false
-        view.wantsLayer = true
-        view.alphaValue = 0.48
-        view.layer?.cornerRadius = cornerRadius
-        view.layer?.cornerCurve = .continuous
-        view.layer?.masksToBounds = true
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.alphaValue = 0.48
-        view.layer?.cornerRadius = cornerRadius
     }
 }
 
