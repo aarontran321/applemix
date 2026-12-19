@@ -67,7 +67,7 @@ public struct EQSettings: Codable, Equatable {
     }
 }
 
-/// Whether this app needs a tap beyond the unity warm-route rule.
+/// Whether this app needs a tap. 100% on the default device does not.
 public enum MixRoute: Equatable {
     /// 100%, unmuted, unboosted, default device, and the EQ is unused.
     /// A silent app whose EQ would shape sound is also unity. A playing app at 100% is not tapped.

@@ -559,7 +559,9 @@ private struct AppRow: View {
                     Slider(value: Binding(
                         get: { settings.volume },
                         set: { store.setVolume($0, for: app) }
-                    ), in: 0...1)
+                    ), in: 0...1) { editing in
+                        if editing { store.sliderGrabbed(app) } else { store.sliderReleased(app) }
+                    }
                     .controlSize(.small)
                     .tint(settings.muted || routeError != nil ? .gray : nil)
                     .dragOnlySlider()

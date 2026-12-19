@@ -113,6 +113,19 @@ final class AudioEngine {
         if errors[key] != oldError { onChange?() }
     }
 
+    /// Build the route at the current mix before a slider drag, so the drag only changes gain.
+    /// A stalled key stays untapped: grabbing the slider is not a mix change.
+    func prepare(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
+                 boost: Float, deviceUID: String?, eq: EQSettings, playing: Bool) {
+        guard playing, taps[key] == nil, !processObjectIDs.isEmpty else { return }
+        guard !stalled.contains(key) else { return }
+        let value = min(1, max(0, volume))
+        idleRemovals.removeValue(forKey: key)?.cancel()
+        route(key: key, mix: Mix(processes: Set(processObjectIDs),
+                                 gain: muted ? 0 : value * value * boost,
+                                 deviceUID: deviceUID, eq: eq))
+    }
+
     /// Keep a leftover 100% tap only when it can stay as-is. Never rebuild it.
     private func keepUnityLeftover(key: String, processes: Set<AudioObjectID>, eq: EQSettings) {
         guard let tap = taps[key], let previous = mixes[key] else {

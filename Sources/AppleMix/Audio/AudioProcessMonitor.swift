@@ -27,9 +27,60 @@ final class AudioProcessMonitor {
     private var outputListeners: [AudioObjectID: [AudioListener]] = [:]
     private var observers: [NSObjectProtocol] = []
     private var refreshPending = false
+    private var accepting = true
+    /// False from launch until the menu opens. Closed means no process-list walk unless
+    /// some app is below 100% and actually needs a tap.
+    private var menuOpen = false
+    /// Bundle ids and `pid:` keys that are not unity. Empty while every app is at 100%.
+    private var idleWatch: Set<String> = []
 
-    init() {
-        listListener = listen(systemObject, kAudioHardwarePropertyProcessObjectList)
+    /// Menu open lists every app. Menu closed lists only `idleWatch`.
+    func setMenuOpen(_ open: Bool) {
+        guard open != menuOpen else {
+            if open { refresh() }
+            return
+        }
+        menuOpen = open
+        configureObservers()
+        refresh()
+    }
+
+    /// Apps whose saved mix is not 100% on the default device. Ignored while the menu is open.
+    func setIdleWatch(_ keys: Set<String>) {
+        let changed = keys != idleWatch
+        idleWatch = keys
+        guard !menuOpen else { return }
+        if changed { configureObservers() }
+        if changed { refresh() }
+    }
+
+    func stop() {
+        accepting = false
+        onChange = nil
+        listListener = nil
+        outputListeners.removeAll()
+        removeWorkspaceObservers()
+    }
+
+    private func configureObservers() {
+        let trackList = menuOpen || !idleWatch.isEmpty
+        if trackList {
+            if listListener == nil {
+                listListener = listen(systemObject, kAudioHardwarePropertyProcessObjectList)
+            }
+        } else {
+            listListener = nil
+            outputListeners.removeAll()
+        }
+        if menuOpen {
+            installWorkspaceObservers()
+        } else {
+            removeWorkspaceObservers()
+        }
+    }
+
+    private func installWorkspaceObservers() {
+        guard observers.isEmpty else { return }
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             let token = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: name, object: nil, queue: .main
@@ -38,16 +89,25 @@ final class AudioProcessMonitor {
             }
             observers.append(token)
         }
-        refresh()
     }
 
-    func stop() {
-        onChange = nil
-        listListener = nil
-        outputListeners.removeAll()
+    private func removeWorkspaceObservers() {
+        guard !observers.isEmpty else { return }
         let center = NSWorkspace.shared.notificationCenter
         observers.forEach { center.removeObserver($0) }
         observers.removeAll()
+    }
+
+    /// Cheap reject for the closed menu: skip parent walks for processes that cannot
+    /// belong to an app we would actually tap.
+    private func mayBelongToWatch(_ bundleID: String?, pid: pid_t) -> Bool {
+        if idleWatch.contains("pid:\(pid)") { return true }
+        guard let bundleID else { return true }
+        if idleWatch.contains(bundleID) { return true }
+        if idleWatch.contains(where: { bundleID.hasPrefix($0 + ".") }) { return true }
+        if let owners = Self.serviceOwners[bundleID], owners.contains(where: idleWatch.contains) { return true }
+        if bundleID.hasPrefix("com.apple.WebKit") { return true }
+        return false
     }
 
     private func listen(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> AudioListener? {
@@ -58,36 +118,46 @@ final class AudioProcessMonitor {
         guard !refreshPending else { return }
         refreshPending = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.observers.isEmpty else { return }
+            guard let self, self.accepting else { return }
             self.refreshPending = false
             self.refresh()
         }
     }
 
     private func refresh() {
+        // Nothing to route and the menu is closed: do not walk the process list or
+        // keep per-process listeners. A 100% app must not leave a tap or a wakeup behind.
+        if !menuOpen && idleWatch.isEmpty {
+            outputListeners.removeAll()
+            guard !apps.isEmpty else { return }
+            apps = []
+            onChange?()
+            return
+        }
         // A failed list read during a process change shouldn't tear down every active tap.
         guard let ids = processObjectIDs() else { return }
         let current = Set(ids)
         outputListeners = outputListeners.filter { current.contains($0.key) }
-        let regular = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        var regularCache: [NSRunningApplication]?
+        func regularApps() -> [NSRunningApplication] {
+            if regularCache == nil {
+                regularCache = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            }
+            return regularCache ?? []
+        }
         var grouped: [String: AudioApp] = [:]
+        var keptListeners = Set<AudioObjectID>()
 
         for id in ids.sorted() {
             let pid = readProperty(id, kAudioProcessPropertyPID, initial: pid_t(0))
             guard pid > 0, pid != getpid() else { continue }
-            if outputListeners[id] == nil {
-                let listeners = [
-                    listen(id, kAudioProcessPropertyIsRunningOutput),
-                    listen(id, kAudioProcessPropertyIsRunning),
-                ].compactMap { $0 }
-                if !listeners.isEmpty { outputListeners[id] = listeners }
-            }
-            let running = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))
-            let playing = running == 1
             let bundleID = processBundleID(id)
             // Never list AppleMix itself (incl. another instance): its audio is other apps' re-played audio.
             if let bundleID, bundleID == Bundle.main.bundleIdentifier { continue }
-            let owner = owningApp(pid: pid, bundleID: bundleID, regular: regular)
+            if !menuOpen && !mayBelongToWatch(bundleID, pid: pid) { continue }
+            let running = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))
+            let playing = running == 1
+            let owner = owningApp(pid: pid, bundleID: bundleID, regular: regularApps())
             // Ownerless processes are shown only while playing, and never macOS services
             // (e.g. avconferenced holding the mic for calls/Continuity): they aren't media.
             guard owner != nil || (playing && !isSystemProcess(pid)) else { continue }
@@ -95,6 +165,17 @@ final class AudioProcessMonitor {
             let ownerPID = owner?.processIdentifier ?? pid
             let ownerBundleID = owner == nil ? bundleID : owner?.bundleIdentifier
             let key = ownerBundleID ?? "pid:\(ownerPID)"
+            // Closed menu: a 100% app is not listed and gets no running listener, so its
+            // playback does not wake us and cannot keep a tap.
+            if !menuOpen && !idleWatch.contains(key) { continue }
+            if outputListeners[id] == nil {
+                let listeners = [
+                    listen(id, kAudioProcessPropertyIsRunningOutput),
+                    listen(id, kAudioProcessPropertyIsRunning),
+                ].compactMap { $0 }
+                if !listeners.isEmpty { outputListeners[id] = listeners }
+            }
+            keptListeners.insert(id)
             var app = grouped[key] ?? AudioApp(
                 id: key, name: owner?.localizedName ?? processName(ownerPID), pid: ownerPID,
                 processObjectIDs: [], isPlaying: false
@@ -104,6 +185,7 @@ final class AudioProcessMonitor {
             grouped[key] = app
         }
 
+        outputListeners = outputListeners.filter { keptListeners.contains($0.key) }
         let updated = grouped.values.sorted { $0.id < $1.id }
         guard updated != apps else { return }
         apps = updated

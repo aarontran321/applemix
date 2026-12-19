@@ -7,12 +7,13 @@ it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTa
 
 An app at 100% costs nothing: it is not tapped, so it plays straight to the output device.
 A route starts when the slider, mute, boost, a chosen device, or a shaping EQ needs one.
-Building a route mutes the app for a moment, which the user hears as a pause on the first slider move.
-A route that is no longer needed is released after a 30 s grace (`AudioEngine.idleGrace`).
-A leftover 100% tap is never rebuilt: a process or device change drops it so the app plays directly.
-If a running tap stops receiving IO callbacks, or keeps clocking while writing silence, the engine
-drops it so the muted app plays directly. A failed start or stall stays held across process
-refreshes, device and sample-rate changes, helper churn, and menu-open retry.
+Building a route mutes the app for a moment. Grabbing a slider builds the route then, so the drag
+itself only changes gain. A route that is no longer needed is released after a 30 s grace
+(`AudioEngine.idleGrace`). A leftover 100% tap is never rebuilt: a process or device change drops
+it so the app plays directly. If a running tap stops receiving IO callbacks, or keeps clocking
+while writing silence, the engine drops it so the muted app plays directly. A failed start or
+stall stays held across process refreshes, device and sample-rate changes, helper churn, and
+menu-open retry.
 
 A route is:
 
@@ -22,7 +23,7 @@ A route is:
    sub-device is the current default output device and whose tap list contains the tap
    (`kAudioAggregateDeviceTapListKey`, `kAudioSubTapDriftCompensationKey = 1`,
    `kAudioAggregateDeviceTapAutoStartKey = 1`).
-3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`) on the aggregate device that copies the tap's
+3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`, on the device thread) that copies the tap's
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
    then `AudioDeviceStart`. If that app's EQ is on and not flat, the same callback runs a 10-band
    peaking EQ on the samples it just wrote.
@@ -149,8 +150,8 @@ final class AudioProcessMonitor {
 
 ## Lightweight rules
 
-- No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
-- No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
+- No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications. With the menu closed, process-list and device-list listeners exist only for apps that are not at 100%. Login status is read when the menu opens.
+- No audio work for apps that aren't playing, and none for an app at 100% (a leftover route is released 30 s after playback stops or the mix returns to 100%).
 - Pausing or muting from the mixer holds that row for 30 s of silence, or until the app quits. A one-shot drop is scheduled; there is no repeating timer. Apps that stop on their own are not held.
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
