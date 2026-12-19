@@ -48,6 +48,8 @@ struct DeviceMenu: View {
                     .frame(width: Layout.icon)
                 Text(name)
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))

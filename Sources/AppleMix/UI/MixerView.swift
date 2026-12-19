@@ -59,7 +59,6 @@ struct MixerView: View {
         }
         .padding(12)
         .frame(width: Layout.width)
-        .environment(\.colorScheme, .dark)
         .floatingGlassPanel(cornerRadius: 22)
         .background(keyboardFocusAnchor)
         .background(MenuWindowChrome())
@@ -460,10 +459,12 @@ struct VolumeReadout: View {
         HStack(spacing: 0) {
             Text(display)
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.primary.opacity(buffer != nil || focused ? 1 : 0.86))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
             Text("%")
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.primary.opacity(buffer != nil || focused ? 1 : 0.86))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
         }
         .padding(.horizontal, 2)
         .frame(height: 20)
@@ -593,7 +594,8 @@ private struct AppRow: View {
         HStack(spacing: 4) {
             Text(app.name)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(dimmed ? .secondary : .primary)
+                .foregroundStyle(dimmed ? Color.secondary : Color.white)
+                .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
                 .lineLimit(1)
                 .layoutPriority(1)
             if settings.pinned {
