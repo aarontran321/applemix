@@ -70,7 +70,7 @@ public struct EQSettings: Codable, Equatable {
 /// Whether this app needs a tap beyond the unity warm-route rule.
 public enum MixRoute: Equatable {
     /// 100%, unmuted, unboosted, default device, and the EQ is unused.
-    /// A silent app whose EQ would shape sound is also unity. Playing apps stay on a warm route.
+    /// A silent app whose EQ would shape sound is also unity. A playing app at 100% is not tapped.
     case unity
     /// Volume, mute, boost, a chosen output, or an EQ that is on and not flat while the app is playing.
     /// A saved volume still counts while the app is silent; the tap itself waits until playback.
@@ -80,6 +80,16 @@ public enum MixRoute: Equatable {
     /// must not claim the level was forced back to 100%.
     public static let routeNotApplied =
         "Audio route didn't start on this output device, so the volume slider isn't applied."
+
+    /// Shown when a running tap stops clocking. The app is unmuted so it plays directly.
+    public static let routeStalled =
+        "Audio route stopped on this output device, so the app is playing directly."
+
+    /// A tap that has started must keep receiving IO callbacks. A frozen counter means the
+    /// app is still muted while nothing is being replayed.
+    public static func tapStalled(started: Bool, previous: UInt32, current: UInt32) -> Bool {
+        started && current == previous
+    }
 
     public static func plan(volume: Float, muted: Bool, boost: Float, deviceUID: String?,
                             eq: EQSettings, playing: Bool) -> MixRoute {
