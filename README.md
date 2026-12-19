@@ -17,34 +17,23 @@ Free and open source · macOS 14.4 or later · Apple silicon and Intel
 
 ## Get started
 
-The first release is **0.1.0**. If the curl command or zip download fails, that release is not on GitHub yet; [build from source](#build-from-source) until it is.
+Three steps, about a minute. The latest release is **0.1.0**. Volumes below 100% won't work until the permission step is done.
 
-Once 0.1.0 is published, a new user can install it in about a minute. Volumes below 100% won't work until the permission step is done.
-
-1. **Install with curl.** Paste this into Terminal. It puts AppleMix in **Applications** and opens it:
+1. **Install.** Paste this into Terminal. It puts AppleMix in **Applications** and opens it:
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/aarontran321/applemix/main/install.sh | sh
    ```
 
-   Prefer a zip? [Download AppleMix.zip](https://github.com/aarontran321/applemix/releases/latest/download/AppleMix.zip) from the latest release, unzip it, and drag **AppleMix** into **Applications**. Homebrew is under [other ways to install](#other-ways-to-install).
+   Prefer a zip or Homebrew? See [other ways to install](#other-ways-to-install).
 
-2. **First launch.** Click the speaker icon in the menu bar. A glass mixer opens under the icon. Every app that is playing sound has its own row and slider.
+2. **First launch.** AppleMix lives in the menu bar. Click the speaker icon. A glass mixer opens under the icon. Play some sound and that app gets its own row and slider.
 
-3. **Lower an app and allow System Audio Recording.** The first time you turn an app below 100%, macOS asks for
-   **System Audio Recording**. Allow it, or turn on AppleMix under
-   **System Settings → Privacy & Security → Screen & System Audio Recording**.
-   AppleMix relaunches itself once so the permission takes effect.
-
-**If macOS blocks the app.** AppleMix is not notarized by Apple, so a browser zip or Homebrew copy can be refused on first launch. Run this once in Terminal:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/AppleMix.app && open /Applications/AppleMix.app
-```
-
-Or open it, click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. A `curl` install is not quarantined, so that prompt usually does not appear.
+3. **Allow System Audio Recording.** The first time you turn an app below 100%, macOS asks for **System Audio Recording**. Allow it. If the prompt doesn't appear, turn on AppleMix under **System Settings → Privacy & Security → Screen & System Audio Recording**. AppleMix relaunches itself once so the permission takes effect. The mixer banner **Open Privacy Settings** opens that same page.
 
 **Try it:** play some music, open AppleMix and drag the music app's slider halfway down. Only that app gets quieter.
+
+AppleMix never records or stores audio. It only re-plays each app's sound at the level you choose.
 
 ### Other ways to install
 
@@ -55,17 +44,23 @@ brew tap aarontran321/applemix https://github.com/aarontran321/applemix
 brew install --cask aarontran321/applemix/applemix
 ```
 
-Then follow the Gatekeeper steps in [Get started](#get-started) if macOS blocks the first launch.
+AppleMix 0.1.0 is signed ad hoc and not notarized, so macOS blocks the first launch of a copy installed either way. Run this once in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/AppleMix.app && open /Applications/AppleMix.app
+```
+
+Or open it, click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. A `curl` install is not quarantined, so that prompt usually does not appear.
 
 ## How it works
 
 The mixer is a glass panel under the menu bar icon. Each app row has the name and controls on top, and the slider underneath.
 
-- **A slider per app.** Each app making sound gets its own volume, independent of the others and of the system volume. Drag the slider; the scroll wheel scrolls the list instead of changing volume.
+- **A slider per app.** Each app making sound gets its own volume, independent of the others and of the system volume. Drag the slider. The scroll wheel scrolls the list.
 - **Mute by clicking the app's icon.** Click it again to unmute.
 - **Playback buttons.** Previous, play/pause and next sit in one capsule beside the name of the app macOS is treating as now playing (a browser, Podcasts, and so on). Spotify and Music always show the buttons. The first click on Spotify or Music asks once for Automation access.
 - **Boost.** The row's **⋯** menu can push a quiet app to 2×, 3× or 4×, with a limiter so it doesn't clip.
-- **A different output per app.** The output button on the row sends that app to another device, so a call can go to headphones while music plays on the speakers. The output menu at the top of the mixer switches the system output and connects paired AirPods or headphones.
+- **A different output per app.** The output button on the row sends that app to another device, so a call can go to headphones while music plays on the speakers. The output menu at the top of the mixer switches the system output and connects paired AirPods or headphones. The first connect may ask for Bluetooth access.
 - **Dropdowns.** Output, the row **⋯** menu, settings, and ignored apps open as glass menus that match the mixer, with grouped rows and a check on the current choice.
 - **Pin and ignore.** Pin an app to keep its row when it's silent. Ignore an app to leave its audio completely alone.
 - **Pause and mute from the mixer.** After you pause or mute an app here, its row stays so you can press play or unmute. The row leaves after it has been idle for a while, or when the app quits. Apps that stop on their own do not stay.
@@ -75,19 +70,21 @@ The mixer is a glass panel under the menu bar icon. Each app row has the name an
 - **No driver.** AppleMix uses the Core Audio process taps built into macOS 14.4. There's no audio driver or kernel extension to install, and quitting AppleMix puts every app back to normal right away.
 - **Light.** About 17 MB of memory and 0% CPU while idle. Apps left at 100% play straight to the output and are not tapped.
 
+Quit from the gear menu: **Quit Apple Mix…**, then confirm. Cancel is the default. Command-Q asks the same way.
+
 For the details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| Apps sound quiet or muted below 100% | The System Audio Recording permission is missing, or was granted to an older build. Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove AppleMix with **−**, add it again with **+** (or lower an app and allow it when asked), then quit and reopen AppleMix. |
-| curl or the zip download fails | 0.1.0 is not on GitHub yet. [Build from source](#build-from-source), or wait until a release appears on the [releases page](https://github.com/aarontran321/applemix/releases). |
-| macOS won't open AppleMix, saying it can't verify the app | This happens with a browser download or Homebrew. Run the `xattr` command in [Get started](#get-started) once, or use **Open Anyway**. |
+| Apps sound quiet or muted below 100% | The System Audio Recording permission is missing, or was granted to an older 0.1.0 copy. 0.1.0 is signed ad hoc, so macOS treats each install as a new app. Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove AppleMix with **−**, add it again with **+** (or lower an app and allow it when asked), then quit and reopen AppleMix. |
+| macOS won't open AppleMix, saying it can't verify the app | This happens with a browser download or Homebrew. Run the `xattr` command in [other ways to install](#other-ways-to-install) once, or use **Open Anyway**. |
 | An app isn't in the list | Only apps that are playing sound get a row. Apps that played earlier are under the **Other apps** row; pin one to keep it at the top. If **Show Only Playing Apps** is on in the settings menu (gear icon), turn it off. After you pause or mute an app from the mixer, its row stays for a short time so you can resume it. |
 | Playback buttons are missing on a row | They appear on Spotify and Music, and on whichever app macOS currently treats as now playing. Other apps don't get them, because macOS only lets AppleMix drive that now-playing app. |
 | Spotify or Music asks for Automation | Allow it. AppleMix uses that once to send play, pause and skip when those apps aren't the system now-playing app. |
-| I want a different volume for each browser tab | Not possible: macOS gives AppleMix one audio stream per app, so all tabs in a browser share its slider. |
+| Connecting AirPods asks for Bluetooth | Allow it. AppleMix lists paired headphones so you can connect them from the output menu. |
+| I want a different volume for each browser tab | macOS gives AppleMix one audio stream per app, so all tabs in a browser share its slider. |
 
 ## Security and privacy
 
@@ -95,9 +92,10 @@ AppleMix needs the System Audio Recording permission because that is how macOS l
 
 - **Audio.** Each app's sound goes straight from that app, through AppleMix's volume control, to your output, in memory. AppleMix never records, stores or sends audio.
 - **Playback.** Previous, play/pause and next talk to the now-playing app through macOS, or to Spotify and Music through Automation if you allow it. AppleMix does not read track titles or listening history.
+- **Bluetooth.** Used only to list and connect paired AirPods and headphones from the mixer.
 - **Network.** None. AppleMix makes no network requests: no analytics, telemetry, crash reporting or update checks.
 - **Your data.** Settings (per-app volumes, pins, ignored apps) are kept in AppleMix's own preferences on your Mac, under `dev.applemix.AppleMix`, and nowhere else.
-- **Installing.** AppleMix is not notarized by Apple. The [install script](install.sh) avoids the macOS first-launch check because `curl` downloads aren't quarantined. It checks that the download's signature is intact and that it is AppleMix instead, and installs nothing if not.
+- **Installing.** AppleMix 0.1.0 is signed ad hoc and not notarized by Apple. The [install script](install.sh) avoids the macOS first-launch check because `curl` downloads aren't quarantined. It checks that the download's signature is intact and that it is AppleMix, and installs nothing if not.
 - **Builds.** Releases use the hardened runtime and can't be attached to by a debugger. Every change is built and tested by [CI](https://github.com/aarontran321/applemix/actions/workflows/ci.yml), and each release is built from its tag by GitHub Actions.
 
 To check a download is the one that was published, compare its checksum with the `.sha256` file on the same release:
@@ -110,7 +108,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Uninstall
 
-1. If **Launch at Login** is on, turn it off in the settings menu (gear icon), then click **Quit**.
+1. If **Launch at Login** is on, turn it off in the settings menu (gear icon). Then choose **Quit Apple Mix…** and confirm.
 2. Delete **AppleMix** from **Applications**, or run `brew uninstall --cask applemix` if you installed it with Homebrew.
 3. Optionally, remove its settings and permission:
 
