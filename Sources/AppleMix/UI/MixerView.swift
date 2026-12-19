@@ -15,6 +15,8 @@ enum Layout {
     static let row: CGFloat = 2 * line + lineGap + 6
     static let caption: CGFloat = 22
     static let rowGap: CGFloat = 2
+    /// Two wrapped caption lines for a route error under the slider.
+    static let routeError: CGFloat = 28
     static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
     static let level: CGFloat = 44
     static let volumeStep: Float = 0.05
@@ -109,11 +111,10 @@ struct MixerView: View {
                     .dragOnlySlider()
                     .accessibilityLabel("System volume")
                     .accessibilityValue(percent(store.systemVolume))
-                EditablePercentage(
+                VolumeReadout(
                     value: store.systemVolume,
                     buffer: focused == .system ? percentBuffer : nil,
-                    focused: keyboardEngaged && focused == .system,
-                    onCommit: { store.setSystemVolume(Float($0) / 100) }
+                    focused: keyboardEngaged && focused == .system
                 )
             }
             .disabled(!store.canSetVolume)
@@ -153,9 +154,16 @@ struct MixerView: View {
             let visibleOthers = expanded ? others : []
             let openEQ = EQFeature.surfaced && (primary + visibleOthers).contains { $0.app.id == eqAppID }
             let eqExtra: CGFloat = openEQ ? Layout.eqPanel + 8 : 0
-            let rowCount = primary.count + visibleOthers.count
+            let visibleRows = primary + visibleOthers
+            let rowCount = visibleRows.count
             let gaps = CGFloat(max(0, rowCount - 1)) * Layout.rowGap
-            let height = CGFloat(rowCount) * Layout.row + gaps
+            let rowsHeight = visibleRows.reduce(CGFloat(0)) { sum, row in
+                sum + rowHeight(for: row.app)
+            }
+            let errorExtra = visibleRows.reduce(CGFloat(0)) { sum, row in
+                sum + (store.errors[row.app.id] == nil ? 0 : Layout.routeError)
+            }
+            let height = rowsHeight + gaps
                 + (others.isEmpty || !collapsible ? 0 : Layout.caption)
                 + eqExtra
             ScrollViewReader { proxy in
@@ -191,7 +199,7 @@ struct MixerView: View {
                         }
                     }
                 }
-                .frame(height: min(height, Layout.maxList + eqExtra))
+                .frame(height: min(height, Layout.maxList + eqExtra + errorExtra))
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: focused) { _, newFocus in
                     guard let newFocus else { return }
@@ -234,6 +242,10 @@ struct MixerView: View {
         withAnimation(.easeOut(duration: 0.15)) {
             eqAppID = eqAppID == id ? nil : id
         }
+    }
+
+    private func rowHeight(for app: AudioApp) -> CGFloat {
+        store.errors[app.id] == nil ? Layout.row : Layout.row + Layout.routeError
     }
 
     // MARK: - Keyboard
@@ -360,7 +372,9 @@ struct MixerView: View {
     private func appendPercentDigit(_ digit: String) {
         let current = percentBuffer ?? ""
         guard current.count < 3 else { return }
-        percentBuffer = current + digit
+        let next = current + digit
+        guard let value = Int(next), value <= 100 else { return }
+        percentBuffer = next
     }
 
     private func commitPercentBuffer() {
@@ -421,40 +435,22 @@ func percent(_ value: Float) -> String {
     value.formatted(.percent.precision(.fractionLength(0)))
 }
 
-/// Click-to-type percentage. When `buffer` is set (keyboard digit entry), shows that instead.
-struct EditablePercentage: View {
+/// Percent readout. Keyboard digits replace the same caption in place; clicking does nothing.
+struct VolumeReadout: View {
     let value: Float
     let buffer: String?
     var focused = false
-    let onCommit: (Int) -> Void
-
-    @State private var editing = false
-    @State private var text = ""
-    @State private var hovering = false
-    @FocusState private var fieldFocused: Bool
 
     private var display: String {
         if let buffer { return buffer }
-        if editing { return text }
         return "\(Int(round(value * 100)))"
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            if editing && buffer == nil {
-                TextField("", text: $text)
-                    .textFieldStyle(.plain)
-                    .font(.caption.monospacedDigit())
-                    .multilineTextAlignment(.trailing)
-                    .focused($fieldFocused)
-                    .onSubmit { commitField() }
-                    .onExitCommand { editing = false }
-                    .frame(width: 28)
-            } else {
-                Text(display)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(buffer != nil || focused ? .primary : hovering ? .primary : .secondary)
-            }
+            Text(display)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(buffer != nil || focused ? .primary : .secondary)
             Text("%")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(buffer != nil || focused ? .primary : .secondary)
@@ -462,31 +458,8 @@ struct EditablePercentage: View {
         .padding(.horizontal, 5)
         .frame(height: 20)
         .frame(width: Layout.level - 4, alignment: .trailing)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(buffer != nil || editing ? Color.accentColor.opacity(0.12)
-                      : hovering ? Color.primary.opacity(0.06) : .clear)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture { startEditing() }
-        .onHover { hovering = $0 }
-        .help("Click to type a volume percent")
-        .accessibilityLabel("Volume percentage")
+        .accessibilityLabel("Volume")
         .accessibilityValue("\(display)%")
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private func startEditing() {
-        text = "\(Int(round(value * 100)))"
-        editing = true
-        fieldFocused = true
-    }
-
-    private func commitField() {
-        if let value = Int(text), (0...100).contains(value) {
-            onCommit(value)
-        }
-        editing = false
     }
 }
 
@@ -541,15 +514,16 @@ private struct AppRow: View {
 
     var body: some View {
         let settings = store.settings(for: app)
+        let routeError = store.errors[app.id]
         VStack(alignment: .leading, spacing: 4) {
-            row(settings)
+            row(settings, routeError: routeError)
             if EQFeature.surfaced && eqOpen {
                 EQPanel(app: app, store: store, playing: app.isPlaying)
             }
         }
         .padding(.horizontal, Layout.inset + 2)
         .padding(.vertical, 3)
-        .frame(minHeight: Layout.row)
+        .frame(minHeight: routeError == nil ? Layout.row : Layout.row + Layout.routeError)
         .background {
             if focused || hovering {
                 RoundedRectangle(cornerRadius: Layout.tileRadius, style: .continuous)
@@ -562,7 +536,7 @@ private struct AppRow: View {
     /// Two lines, like Control Center's sound tiles: name and row actions on top, slider and percent
     /// below, so the slider keeps the full width. Transport sits with the name as one capsule.
     /// Output and the options menu stay on the trailing edge, away from mute and from skip.
-    private func row(_ settings: AppSettings) -> some View {
+    private func row(_ settings: AppSettings, routeError: String?) -> some View {
         HStack(spacing: 8) {
             muteButton(muted: settings.muted)
             VStack(alignment: .leading, spacing: Layout.lineGap) {
@@ -585,19 +559,25 @@ private struct AppRow: View {
                         set: { store.setVolume($0, for: app) }
                     ), in: 0...1)
                     .controlSize(.small)
-                    .tint(settings.muted ? .gray : nil)
+                    .tint(settings.muted || routeError != nil ? .gray : nil)
                     .dragOnlySlider()
-                    .opacity(settings.muted ? 0.55 : 1)
+                    .opacity(settings.muted || routeError != nil ? 0.55 : 1)
                     .accessibilityLabel("\(app.name) volume")
                     .accessibilityValue(levelDescription(settings))
-                    EditablePercentage(
+                    VolumeReadout(
                         value: settings.volume,
                         buffer: percentBuffer,
-                        focused: focused,
-                        onCommit: { store.setVolume(Float($0) / 100, for: app) }
+                        focused: focused
                     )
                 }
                 .frame(height: Layout.line)
+                if let routeError {
+                    Text(routeError)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(routeError)
+                }
             }
         }
     }

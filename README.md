@@ -68,7 +68,7 @@ The mixer is a glass panel under the menu bar icon. Each app row has the name an
 - **A different output per app.** The output button on the row sends that app to another device, so a call can go to headphones while music plays on the speakers. The output menu at the top of the mixer switches the system output and connects paired AirPods or headphones.
 - **Dropdowns.** Output, the row **⋯** menu, settings, and ignored apps open as glass menus that match the mixer, with grouped rows and a check on the current choice.
 - **Pin and ignore.** Pin an app to keep its row when it's silent. Ignore an app to leave its audio completely alone.
-- **Keyboard.** With the mixer open, ↑ and ↓ pick a row, ← and → change its volume, **M** mutes, and typing a number then Return sets that percent. You can also click a percent and type it.
+- **Keyboard.** With the mixer open, ↑ and ↓ pick a row, ← and → change its volume, **M** mutes, and typing a number then Return sets that percent. The percent beside the slider is a readout.
 - **Remembers each app.** Volume, mute, boost and output come back the next time the app plays.
 - **Calls stay loud.** FaceTime and phone calls don't duck or mute apps you've turned down.
 - **No driver.** AppleMix uses the Core Audio process taps built into macOS 14.4. There's no audio driver or kernel extension to install, and quitting AppleMix puts every app back to normal right away.

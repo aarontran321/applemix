@@ -6,6 +6,9 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+- The percent beside each slider is a readout. Drag the slider to set volume, or type a number then Return. Clicking the percent does nothing, and a value over 100 is ignored.
+- A failed audio route shows its sentence on the app row and dims the slider.
+
 ## [0.1.0] — 2026-12-19
 
 The first public release. AppleMix is a menu bar volume mixer for macOS 14.4
