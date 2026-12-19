@@ -8,8 +8,13 @@ enum EQFeature {
 }
 
 enum GlassMetrics {
-    /// Transparent room around the plate so its shadow isn't clipped by the window edge.
-    static let shadowMargin: CGFloat = 8
+    /// The panel fills the menu window, so no separate frame shows around it.
+    static let shadowMargin: CGFloat = 0
+}
+
+enum GlassTileKind {
+    case header
+    case row
 }
 
 extension View {
@@ -25,26 +30,48 @@ extension View {
         }
     }
 
-    /// The floating panel: glass, plus a soft drop shadow that lifts it off the desktop.
+    /// One dark rounded panel. Solid charcoal fill, no glass rim, no drop shadow,
+    /// so the mixer does not pick up a separate gray frame around the plate.
     func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
-        self
-            .glassPlate(cornerRadius: cornerRadius)
-            .shadow(color: .black.opacity(0.26), radius: 6, y: 3)
-            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background(Color(white: 0.16), in: shape)
+            .clipShape(shape)
             .padding(GlassMetrics.shadowMargin)
     }
 
+    /// Dropdown plate. Lighter and more opaque than the mixer so the menu reads as its own surface.
+    func floatingMenuPanel(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background {
+                shape.fill(Color(white: 0.28))
+            }
+            .clipShape(shape)
+            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+            .padding(8)
+    }
+
     /// Soft inset card inside the panel. Fill only, no stroke, so the mixer still reads as one shape.
-    func glassTile(cornerRadius: CGFloat, highlighted: Bool = false) -> some View {
+    func glassTile(cornerRadius: CGFloat, kind: GlassTileKind = .row, highlighted: Bool = false) -> some View {
         background {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.white.opacity(highlighted ? 0.12 : 0.07))
+                .fill(.white.opacity(tileOpacity(kind: kind, highlighted: highlighted)))
+        }
+    }
+
+    private func tileOpacity(kind: GlassTileKind, highlighted: Bool) -> Double {
+        switch kind {
+        case .header:
+            return highlighted ? 0.08 : 0.04
+        case .row:
+            return highlighted ? 0.14 : 0.10
         }
     }
 }
 
 /// The menu window draws its own rim and shadow around the content's bounds, which shows up as a
-/// white outline around the glass. Clear the window so only the plate and its shadow are drawn.
+/// gray outline around the glass. Clear the window so only the plate is drawn.
 /// Also pins the window under the menu bar icon (see `MenuWindowAnchor`).
 struct MenuWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
@@ -58,10 +85,22 @@ struct MenuWindowChrome: NSViewRepresentable {
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false
-            content.wantsLayer = true
-            content.layer?.backgroundColor = NSColor.clear.cgColor
-            content.superview?.wantsLayer = true
-            content.superview?.layer?.backgroundColor = NSColor.clear.cgColor
+            window.invalidateShadow()
+            var view: NSView? = content
+            while let current = view {
+                current.wantsLayer = true
+                current.layer?.backgroundColor = NSColor.clear.cgColor
+                current.layer?.borderWidth = 0
+                current.layer?.shadowOpacity = 0
+                view = current.superview
+            }
+            if let frame = window.contentView?.superview {
+                frame.wantsLayer = true
+                frame.layer?.cornerRadius = 22
+                frame.layer?.cornerCurve = .continuous
+                frame.layer?.masksToBounds = true
+                frame.layer?.backgroundColor = NSColor.clear.cgColor
+            }
             anchor.attach(to: window)
         }
     }

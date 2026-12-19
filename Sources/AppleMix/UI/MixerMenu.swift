@@ -158,7 +158,7 @@ private struct MixerMenuPlate<Content: View>: View {
         }
         .padding(MixerMenuLayout.platePadding)
         .frame(minWidth: minWidth, alignment: .leading)
-        .floatingGlassPanel(cornerRadius: 16)
+        .floatingMenuPanel(cornerRadius: 16)
     }
 }
 
