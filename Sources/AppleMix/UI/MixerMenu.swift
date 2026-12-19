@@ -1,0 +1,270 @@
+import AppKit
+import SwiftUI
+
+/// Shared dropdown for the mixer. Native menu behavior, same glass as the panel, no rim.
+struct MixerMenu<Label: View, Content: View>: View {
+    var minWidth: CGFloat = 176
+    var alignment: MixerMenuAlignment = .trailing
+    var edge: MixerMenuEdge = .below
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var label: () -> Label
+
+    @State private var anchor = MixerMenuAnchor()
+    @State private var open = false
+
+    var body: some View {
+        Button(action: toggle) {
+            label()
+        }
+        .buttonStyle(.plain)
+        .background(MixerMenuAnchorReader(anchor: anchor))
+        .onDisappear {
+            if open { MixerMenuPresenter.shared.dismiss() }
+        }
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func toggle() {
+        if open {
+            MixerMenuPresenter.shared.dismiss()
+            open = false
+            return
+        }
+        guard let rect = anchor.screenRect else { return }
+        open = true
+        MixerMenuPresenter.shared.present(
+            anchor: rect,
+            minWidth: minWidth,
+            alignment: alignment,
+            edge: edge,
+            onDismiss: { open = false }
+        ) {
+            MixerMenuPlate(minWidth: minWidth, content: content)
+        }
+    }
+}
+
+enum MixerMenuAlignment { case leading, trailing }
+enum MixerMenuEdge { case below, above }
+
+/// One row, a section title, or a divider. Rows keep a check column so labels line up.
+struct MixerMenuRow: View {
+    enum Kind { case action, choice, toggle }
+
+    let title: String
+    var symbol: String? = nil
+    var checked = false
+    var enabled = true
+    var kind: Kind = .action
+    var dismissOnClick = true
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            guard enabled else { return }
+            action()
+            if dismissOnClick { MixerMenuPresenter.shared.dismiss() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .opacity(checked ? 1 : 0)
+                    .frame(width: 12)
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 16)
+                }
+                Text(title)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+            }
+            .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background {
+                if hovering && enabled {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(.white.opacity(0.12))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(checked ? [.isSelected] : [])
+        .accessibilityValue(kind == .toggle ? (checked ? "On" : "Off") : "")
+    }
+}
+
+struct MixerMenuSection: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct MixerMenuDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(.white.opacity(0.10))
+            .frame(height: 1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+    }
+}
+
+private struct MixerMenuPlate<Content: View>: View {
+    let minWidth: CGFloat
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .padding(6)
+        .frame(minWidth: minWidth, alignment: .leading)
+        .glassPlate(cornerRadius: 12)
+        .shadow(color: .black.opacity(0.26), radius: 6, y: 3)
+        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+        .padding(8)
+    }
+}
+
+// MARK: - Anchor
+
+final class MixerMenuAnchor {
+    weak var view: NSView?
+
+    var screenRect: NSRect? {
+        guard let view, let window = view.window else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+}
+
+private struct MixerMenuAnchorReader: NSViewRepresentable {
+    let anchor: MixerMenuAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        anchor.view = nsView
+    }
+}
+
+// MARK: - Panel
+
+@MainActor
+final class MixerMenuPresenter {
+    static let shared = MixerMenuPresenter()
+
+    private var panel: NSPanel?
+    private var monitors: [Any] = []
+    private var onDismiss: (() -> Void)?
+    private var anchor: NSRect = .zero
+
+    func present<Content: View>(
+        anchor: NSRect,
+        minWidth: CGFloat,
+        alignment: MixerMenuAlignment,
+        edge: MixerMenuEdge,
+        onDismiss: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) {
+        dismiss()
+        self.anchor = anchor
+        self.onDismiss = onDismiss
+
+        let hosting = NSHostingView(rootView: content())
+        hosting.frame.size = hosting.fittingSize
+        let size = hosting.fittingSize
+
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        // isFloatingPanel resets the level, so raise it after that.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        panel.contentView = hosting
+        panel.setFrame(NSRect(origin: origin(for: size, anchor: anchor, alignment: alignment, edge: edge), size: size),
+                       display: true)
+        panel.orderFrontRegardless()
+        self.panel = panel
+        installMonitors()
+    }
+
+    func dismiss() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        panel?.orderOut(nil)
+        panel = nil
+        let callback = onDismiss
+        onDismiss = nil
+        callback?()
+    }
+
+    private func origin(for size: NSSize, anchor: NSRect, alignment: MixerMenuAlignment, edge: MixerMenuEdge) -> NSPoint {
+        let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var x = alignment == .trailing ? anchor.maxX - size.width + 8 : anchor.minX - 8
+        var y = edge == .below ? anchor.minY - size.height + 4 : anchor.maxY - 4
+        if x + size.width > visible.maxX - 4 { x = anchor.maxX - size.width + 8 }
+        if x < visible.minX + 4 { x = anchor.minX - 8 }
+        x = min(max(x, visible.minX + 4), visible.maxX - size.width - 4)
+        if y < visible.minY + 4 { y = anchor.maxY - 4 }
+        if y + size.height > visible.maxY - 4 { y = anchor.minY - size.height + 4 }
+        y = min(max(y, visible.minY + 4), visible.maxY - size.height - 4)
+        return NSPoint(x: x.rounded(), y: y.rounded())
+    }
+
+    private func installMonitors() {
+        let mouse: (NSEvent) -> Void = { [weak self] event in
+            guard let self, let panel = self.panel else { return }
+            let point = NSEvent.mouseLocation
+            if panel.frame.contains(point) || self.anchor.contains(point) { return }
+            self.dismiss()
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { event in
+            mouse(event)
+            return event
+        }) {
+            monitors.append(local)
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: mouse) {
+            monitors.append(global)
+        }
+        if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            if event.keyCode == 53 {
+                self?.dismiss()
+                return nil
+            }
+            return event
+        }) {
+            monitors.append(keys)
+        }
+    }
+}
