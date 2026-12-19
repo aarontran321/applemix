@@ -35,7 +35,7 @@ open build/AppleMix.app
 
 | Path | Role |
 |---|---|
-| `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter, optional 10-band EQ). Realtime code: no allocations/locks in the IO block; EQ coefficients are swapped in between callbacks. While the menu is open the block also stores that tap's pre-gain peak for the row meter. |
+| `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter, optional 10-band EQ). Realtime code: no allocations/locks in the IO block; EQ coefficients are swapped in between callbacks. |
 | `AppleMixCore/EQ.swift` | Curve, presets, biquad coefficients, and the unity-route rule (off/flat and silent apps stay untapped). |
 | `Audio/AudioEngine.swift` | key → route registry; apps at 100% stay untapped; leftover 100% taps are never rebuilt; failed starts and stalled taps stay held; a slider grab builds the route so the drag is a gain change; rebuild on device/rate change; permission gating; stall watchdog. |
 | `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime/Phone). |
@@ -68,6 +68,6 @@ Gotchas:
 
 ## Conventions
 
-- No polling while the menu is closed. The one exception is the row peak meter, which reads existing routes only while the menu is open and never starts a tap.
+- No polling while the menu is closed.
 - Keep it light: ~17 MB footprint, 0% CPU idle, no tap and no process watch for an app left at 100%.
 - Don't commit `build/`, `.build/`.
