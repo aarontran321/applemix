@@ -38,7 +38,7 @@ open build/AppleMix.app
 | `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter, optional 10-band EQ). Realtime code: no allocations/locks in the IO block; EQ coefficients are swapped in between callbacks. While the menu is open the block also stores that tap's pre-gain peak for the row meter. |
 | `AppleMixCore/EQ.swift` | Curve, presets, biquad coefficients, and the unity-route rule (off/flat and silent apps stay untapped). |
 | `Audio/AudioEngine.swift` | key → route registry; apps at 100% stay untapped; leftover 100% taps are never rebuilt; failed starts and stalled taps stay held; a slider grab builds the route so the drag is a gain change; rebuild on device/rate change; permission gating; stall watchdog. |
-| `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime/Phone). |
+| `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime and Phone, each with its own row). |
 | `Audio/OutputDevice(s).swift` | Default output volume/mute; output device list and switching. |
 | `Audio/BluetoothDevices.swift` | Paired-but-disconnected AirPods/headphones; connect from the menu. |
 | `Audio/AudioPermission.swift` | TCC preflight/request (SPI via dlsym); relaunch once after grant. |

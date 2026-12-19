@@ -67,7 +67,7 @@ The mixer is a glass panel under the menu bar icon. Each app row has the name an
 - **Pause and mute from the mixer.** After you pause or mute an app here, its row stays so you can press play or unmute. The row leaves after it has been idle for a while, or when the app quits. Apps that stop on their own do not stay.
 - **Keyboard.** With the mixer open, ↑ and ↓ pick a row, ← and → change its volume, **M** mutes, and typing a number then Return sets that percent. The percent beside the slider is a readout.
 - **Remembers each app.** Volume, mute, boost and output come back the next time the app plays.
-- **Calls stay loud.** FaceTime and phone calls don't duck or mute apps you've turned down.
+- **Calls stay loud.** FaceTime, Phone, and other call apps don't duck or mute apps you've turned down. FaceTime and Phone each keep their own row.
 - **No driver.** AppleMix uses the Core Audio process taps built into macOS 14.4. There's no audio driver or kernel extension to install, and quitting AppleMix puts every app back to normal right away.
 - **Light.** About 17 MB of memory and 0% CPU while idle. Apps left at 100% play straight to the output and are not tapped.
 
