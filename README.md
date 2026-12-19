@@ -13,8 +13,9 @@ A tiny menu bar mixer for macOS: set a volume (or mute) for each app independent
 - Pin silent apps to keep them settable; ignore an app to tear its tap down and restore normal output.
 - Type a percent on a row, drive the open menu with arrow keys and M, and pick an output from the row.
 - Each app has a 10-band EQ, off and flat until you turn it on. An unused EQ does not keep the app routed, and a silent app is not tapped.
-- Previous / play-pause / next on the row of the system's now-playing app (browsers, Podcasts, …), and
-  always on Spotify and Music (macOS asks once for Automation access, on the first click).
+- Previous / play-pause / next as one capsule beside the name of the system's now-playing app
+  (browsers, Podcasts, …), and always on Spotify and Music (macOS asks once for Automation access,
+  on the first click). Output and the row menu stay on the trailing edge.
 
 ## Build & run
 
