@@ -6,6 +6,8 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+## [0.1.0] — 2026-12-19
+
 The first public release. AppleMix is a menu bar volume mixer for macOS 14.4
 and later: a volume slider for every app that is making sound.
 
