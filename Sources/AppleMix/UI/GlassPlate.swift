@@ -138,7 +138,7 @@ private struct DesktopGlass: NSViewRepresentable {
         view.state = .active
         view.isEmphasized = false
         view.wantsLayer = true
-        view.alphaValue = 0.72
+        view.alphaValue = 0.48
         view.layer?.cornerRadius = cornerRadius
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
@@ -149,7 +149,7 @@ private struct DesktopGlass: NSViewRepresentable {
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
-        view.alphaValue = 0.72
+        view.alphaValue = 0.48
         view.layer?.cornerRadius = cornerRadius
     }
 }

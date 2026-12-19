@@ -8,8 +8,8 @@ struct WarmVolumeSlider: View {
 
     @State private var dragging = false
 
-    private let thumb: CGFloat = 9
-    private let track: CGFloat = 3
+    private let thumb: CGFloat = 8
+    private let track: CGFloat = 2
 
     var body: some View {
         GeometryReader { geo in
@@ -18,7 +18,7 @@ struct WarmVolumeSlider: View {
             let x = CGFloat(min(max(value, 0), 1)) * travel
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.18))
+                    .fill(Color.white.opacity(0.14))
                     .frame(height: track)
                 Capsule()
                     .fill(muted ? Color.white.opacity(0.45) : Color.white.opacity(0.96))
