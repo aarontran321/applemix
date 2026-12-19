@@ -1,4 +1,5 @@
 import AppKit
+import AppleMixCore
 import Observation
 import ServiceManagement
 
@@ -8,12 +9,14 @@ struct AppSettings: Codable, Equatable {
     var boost: Float = 1
     var deviceUID: String?
     var pinned = false
+    /// Off and flat until the user turns it on. Remembered with the rest of the mix.
+    var eq = EQSettings.off
 
     static let boostLevels: [Float] = [1, 2, 3, 4]
 
-    /// Mix controls only — pin alone still needs to persist.
+    /// Mix controls only — pin alone still needs to persist. An unused EQ is not a mix change.
     var isDefaultMix: Bool {
-        volume == 1 && !muted && boost == 1 && deviceUID == nil
+        volume == 1 && !muted && boost == 1 && deviceUID == nil && eq == .off
     }
 
     var shouldPersist: Bool { !isDefaultMix || pinned }
@@ -28,6 +31,7 @@ extension AppSettings {
         boost = Self.boostLevels.contains(savedBoost) ? savedBoost : 1
         deviceUID = try values.decodeIfPresent(String.self, forKey: .deviceUID)
         pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        eq = try values.decodeIfPresent(EQSettings.self, forKey: .eq) ?? .off
     }
 }
 
@@ -52,6 +56,7 @@ final class MixerStore {
     private let output = OutputDevice()
     private let outputDevices = OutputDevices()
     let bluetooth = BluetoothDevices()
+    let media = MediaControls()
     private static let settingsKey = "appSettings"
     private static let playingKey = "showOnlyPlaying"
     private static let ignoredKey = "ignoredApps"
@@ -203,6 +208,30 @@ final class MixerStore {
         update(app, value)
     }
 
+    func setEQEnabled(_ enabled: Bool, for app: AudioApp) {
+        var value = settings(for: app)
+        guard value.eq.isEnabled != enabled else { return }
+        value.eq.isEnabled = enabled
+        update(app, value)
+    }
+
+    func setEQBand(_ index: Int, _ gain: Float, for app: AudioApp) {
+        var value = settings(for: app)
+        let next = EQSettings.clamp(gain)
+        guard value.eq.bands.indices.contains(index), value.eq.bands[index] != next else { return }
+        value.eq.bands[index] = next
+        update(app, value)
+    }
+
+    /// Built-in curves turn the EQ on. Flat stays on the unity path because every band is 0 dB.
+    func applyEQPreset(_ preset: EQPreset, for app: AudioApp) {
+        var value = settings(for: app)
+        let next = preset.settings
+        guard value.eq != next else { return }
+        value.eq = next
+        update(app, value)
+    }
+
     func setDevice(_ uid: String?, for app: AudioApp) {
         var value = settings(for: app)
         value.deviceUID = uid
@@ -282,9 +311,11 @@ final class MixerStore {
             return
         }
         // Pinned silent apps stay settable in the UI but must not grow a warm route.
+        // Saved curves stay in settings. While EQ is hidden, the route hears .off.
         engine.apply(key: app.id, processObjectIDs: app.processObjectIDs,
                      volume: value.volume, muted: value.muted,
-                     boost: value.boost, deviceUID: value.deviceUID, playing: app.isPlaying)
+                     boost: value.boost, deviceUID: value.deviceUID,
+                     eq: EQFeature.surfaced ? value.eq : .off, playing: app.isPlaying)
     }
 
     private func syncApps() {
@@ -317,11 +348,17 @@ final class MixerStore {
     }
 
     private func syncDevices() {
-        outputs = outputDevices.devices
-        defaultUID = outputDevices.defaultUID
+        let defaultUID = outputDevices.defaultUID
+        let routed = Set(settings.values.compactMap(\.deviceUID))
+        outputs = outputDevices.devices.filter { device in
+            guard device.isVirtualLoopback else { return true }
+            return device.uid == defaultUID || routed.contains(device.uid)
+        }
+        self.defaultUID = defaultUID
     }
 
     func setDefaultOutput(_ uid: String) {
+        bluetooth.clearErrors()
         outputDevices.setDefault(uid: uid)
     }
 
@@ -363,9 +400,16 @@ final class MixerStore {
 
     /// Called when the menu opens: picks up a permission granted in System Settings meanwhile.
     func menuOpened() {
+        bluetooth.setMenuOpen(true)
         bluetooth.refresh()
+        media.refresh()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }
+    }
+
+    /// Called when the menu closes: drop connect errors and cancel their timer.
+    func menuClosed() {
+        bluetooth.setMenuOpen(false)
     }
 
     func refreshLoginStatus() {
@@ -389,6 +433,7 @@ final class MixerStore {
     }
 
     func shutdown() {
+        bluetooth.setMenuOpen(false)
         monitor.stop()
         outputDevices.onChange = nil
         output.onChange = nil

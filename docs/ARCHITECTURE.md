@@ -5,12 +5,14 @@ it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTa
 
 ## How per-app volume works
 
-An app at 100% that is **not playing** costs nothing. Every app that is *playing* gets a route ("warm route"),
-at unity gain if it is at 100%. This is what makes sliders seamless: moving a slider only changes the gain of a
-running route. Building a route on demand (tap + aggregate + IOProc start) mutes the app for a moment, which the
-user hears as a pause/glitch on the first slider move. A route at 100% for an app that stopped playing is
-released after a 30 s grace (`AudioEngine.idleGrace`), so pausing and resuming doesn't rebuild either.
-Warm routes are only created once the audio-capture permission is granted (no prompt just to pre-warm).
+An app at 100% costs nothing: it is not tapped, so it plays straight to the output device.
+A route starts when the slider, mute, boost, a chosen device, or a shaping EQ needs one.
+Building a route mutes the app for a moment, which the user hears as a pause on the first slider move.
+A route that is no longer needed is released after a 30 s grace (`AudioEngine.idleGrace`).
+A leftover 100% tap is never rebuilt: a process or device change drops it so the app plays directly.
+If a running tap stops receiving IO callbacks, or keeps clocking while writing silence, the engine
+drops it so the muted app plays directly. A failed start or stall stays held across process
+refreshes, device and sample-rate changes, helper churn, and menu-open retry.
 
 A route is:
 
@@ -22,10 +24,31 @@ A route is:
    `kAudioAggregateDeviceTapAutoStartKey = 1`).
 3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`) on the aggregate device that copies the tap's
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
-   then `AudioDeviceStart`.
+   then `AudioDeviceStart`. If that app's EQ is on and not flat, the same callback runs a 10-band
+   peaking EQ on the samples it just wrote.
 4. When the app stops playing at 100%, the chain is torn down after the idle grace.
 
 Mute uses the same chain with gain 0 (simple, and avoids a second code path).
+
+### Per-app EQ
+
+Each app has one 10-band graphic EQ (32 Hz–16 kHz, ±12 dB) with built-in presets.
+It starts **off and flat**. The panel only stores a curve; it does not create a tap by itself.
+
+The IO callback reads a `vDSP_biquad` setup pointer. Changing a band builds the new setup off the
+callback and swaps that pointer in on the tap's queue, between callbacks. Flat (every band within
+0.05 dB of 0) or off skips the filters entirely, so the copy stays bit-identical to unity gain.
+
+That unused state stays inside the unity rule:
+
+- An app at 100% (unmuted, unboosted, default device) is **not** kept routed just because an EQ
+  exists and is off or flat. Playing apps at 100% stay untapped; a leftover warm route's
+  callback does not run the filters.
+- An EQ that is on and not flat **does** keep a playing app routed at 100%, because otherwise the
+  app would play with no processing. Moving a band only swaps coefficients on the route that is
+  already running.
+- A silent app is not tapped for EQ. Settings are saved and applied the next time it plays. The
+  usual 30 s grace still covers a route that was already up.
 
 When the default output device changes (headphones plugged in, AirPods connect), every active chain is rebuilt
 against the new device. When an app quits, its chain is destroyed. On app quit, everything is destroyed
@@ -55,10 +78,11 @@ Per-app granularity is the limit: YouTube in Chrome and Spotify are separate (go
 ## Module ownership and contracts
 
 ```
+Sources/AppleMixCore/EQ.swift    10-band curve, presets, biquad math, unity rule
 Sources/AppleMix/
   App/AppleMixApp.swift          @main, MenuBarExtra(.window), lifecycle      (lead)
   Audio/CoreAudioUtils.swift     typed AudioObject property get/set helpers    (Engine worker)
-  Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain    (Engine worker)
+  Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain + EQ (Engine worker)
   Audio/AudioEngine.swift        key → ProcessTap registry, device-change rebuild (Engine worker)
   Audio/OutputDevice.swift       default output device name + system volume    (Engine worker)
   Audio/AudioPermission.swift    TCC preflight/request for audio capture       (lead)
@@ -76,11 +100,15 @@ import CoreAudio
 final class AudioEngine {
     init()
     /// Apply a volume to an app. `volume` is 0...1 linear UI value (engine maps it to a perceptual gain curve).
-    /// volume >= 1 && !muted && !playing → chain is released (after idleGrace if one exists).
-    /// volume >= 1 && !muted && playing → unity-gain warm route. Otherwise a chain exists with that gain.
-    /// Calling repeatedly with the same processObjectIDs only updates gain (no rebuild, glitch free).
-    /// A different processObjectIDs set rebuilds the tap.
-    func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool)
+    /// volume >= 1 && !muted && boost == 1 && deviceUID == nil && !playing → released after idleGrace.
+    /// The same mix while playing at 100% is not given a new tap. A leftover tap is kept only
+    /// while it can stay as-is; a process or device change drops it instead of rebuilding.
+    /// Otherwise a chain exists with that gain. Off or flat EQ never changes this decision.
+    /// Calling repeatedly with the same processObjectIDs only updates gain and EQ coefficients (no rebuild).
+    /// A different processObjectIDs set rebuilds an engaged tap. A failed or stalled key stays untapped
+    /// until the mix itself changes.
+    func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
+               boost: Float, deviceUID: String?, eq: EQSettings, playing: Bool)
     /// Tear down the chain for this key, if any.
     func remove(key: String)
     func removeAll()
@@ -115,7 +143,7 @@ struct AudioApp: Identifiable, Equatable {
 final class AudioProcessMonitor {
     init()
     private(set) var apps: [AudioApp]
-    var onChange: (() -> Void)?     // listener-driven (process list + per-process running-output), no polling
+    var onChange: (() -> Void)?     // listener-driven (process list + IsRunningOutput + IsRunning), no polling
 }
 ```
 
@@ -123,7 +151,7 @@ final class AudioProcessMonitor {
 
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
 - No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
-- Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain from a raw pointer.
+- Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 
 ## Hard-won details (verified on device)
@@ -148,7 +176,7 @@ final class AudioProcessMonitor {
 - **Never list or tap AppleMix itself** (or another AppleMix instance): its output is other apps' re-played audio.
 - **Ducking (why FaceTime below 100% sounded muted).** While a call (or AirPods hearing features) runs,
   `avconferenced` is a *ducker*: coreaudiod scales every other client on the device to 0.178 (-15 dB), and our
-  re-played call audio counts as "other". FineTune has the same problem (its docs say to exclude call apps).
+  re-played call audio counts as "other".
   Fix: the private device property `kAudioDevicePropertyProcessDuckOptOut` = `'nodk'`, **output scope**, UInt32 1
   (found by disassembling `HALS_Device::HasProperty`; it is what systemsoundserverd uses). Set on the output
   device and the aggregate when a route starts. Verify with
@@ -156,3 +184,20 @@ final class AudioProcessMonitor {
   It is per process, so apps routed through AppleMix are not ducked during calls.
 - A process tap can't observe audio that another process re-plays from a tap (feedback protection), so
   verify routes by measuring inside the IO callback, not by tapping AppleMix itself.
+- **`IsRunningOutput` does not notify for Spotify.** The value still flips (about 2.5 s after pause, and
+  immediately on play), but a listener on that property never fires, on global or output scope. The app then
+  stays on "not playing" and a saved volume never starts a route. `kAudioProcessPropertyIsRunning` does
+  notify, and `IsRunningOutput` has already updated inside that callback, so listen to both and keep reading
+  `IsRunningOutput` as the playing flag.
+- **MediaRemote is send-only and blind for us (macOS 15.4+).** `MRMediaRemoteSendCommand` works but always
+  hits the system now-playing app; `MRMediaRemoteSendCommandToApp` ignores its bundle ID. The `GetNowPlaying*`
+  calls return nothing and the now-playing notifications never arrive. `MRNowPlayingRequest
+  .localNowPlayingPlayerPath` does answer, but only once per process (the value never updates), so
+  `MediaControls` reads it from a fresh `AppleMix --now-playing` child (~20 ms) on menu open and after
+  playback changes. Its `localIsPlaying`/`localPlaybackState` are stale; use Core Audio plus Spotify/Music's
+  distributed notifications. Web audio's now-playing client is a helper (`com.apple.WebKit.GPU`), so map it
+  with the responsible PID. Browsers register as now-playing a few seconds after audio starts, and Chrome
+  keeps its output running ~8 s after pause.
+- **Spotify/Music Apple Events need `com.apple.security.automation.apple-events`** under the hardened runtime,
+  plus `NSAppleEventsUsageDescription`. The first event blocks until the Automation prompt is answered, so send
+  off the main thread. Browser tab JavaScript over Apple Events is off by default in Chrome and Safari.

@@ -1,8 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Menu bar-only app (LSUIElement): a speaker icon in the menu bar that opens the per-app mixer.
 @main
+enum Main {
+    static func main() {
+        if CommandLine.arguments.contains(NowPlayingProbe.flag) { NowPlayingProbe.run() }
+        AppleMixApp.main()
+    }
+}
+
+/// Menu bar-only app (LSUIElement): a speaker icon in the menu bar that opens the per-app mixer.
 struct AppleMixApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
@@ -35,7 +42,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if others() > 0 { exit(0) }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if QuitConfirmation.skip { return .terminateNow }
+        return QuitConfirmation.confirm() ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         store.shutdown()
+    }
+}
+
+/// Shared quit prompt for the settings item and Command-Q. Cancel is the default.
+enum QuitConfirmation {
+    static var skip = false
+    private static var prompting = false
+
+    @MainActor static func confirm() -> Bool {
+        if prompting { return false }
+        prompting = true
+        defer { prompting = false }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Quit Apple Mix?"
+        alert.informativeText = "App volumes go back to normal."
+        alert.alertStyle = .warning
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\r"
+        let quit = alert.addButton(withTitle: "Quit")
+        quit.keyEquivalent = ""
+        quit.hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }

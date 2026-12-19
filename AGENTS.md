@@ -17,19 +17,33 @@ open build/AppleMix.app
   is attributed to the terminal.
 - Signing: the script picks the first `Apple Development` / `Developer ID Application` identity, so the
   permission survives rebuilds. With ad-hoc signing every build loses the permission, and taps then
-  deliver ~-30 dB audio, so the app seems "silent below 100%". Override with `SIGN_ID=...`.
+  deliver ~-30 dB audio, so the app seems "silent below 100%". Override with `SIGN_ID=...`
+  (`SIGN_ID=-` forces ad-hoc, as CI does).
+
+## Release
+
+- The version lives only in `Resources/Info.plist`. Note each change under `## [Unreleased]` in `CHANGELOG.md`.
+- `Tools/release.sh [patch|minor|major|X.Y.Z]` on a clean, current `main`: tests, bumps Info.plist and
+  `Casks/applemix.rb`, dates the changelog, commits `chore: release X.Y.Z`, tags `vX.Y.Z`, pushes.
+  It builds and publishes nothing locally.
+- The tag runs `.github/workflows/release.yml`: build, sign (certificate secrets, else ad hoc with a
+  warning in the notes), optional notarization, checks, then `gh release create` with
+  `AppleMix-X.Y.Z.zip`, its `.sha256` and `AppleMix.zip` (what `install.sh` downloads).
+- `.github/workflows/ci.yml` runs tests and an ad-hoc hardened universal build on every push and PR.
 
 ## Layout
 
 | Path | Role |
 |---|---|
-| `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter). Realtime code: no allocations/locks in the IO block. |
-| `Audio/AudioEngine.swift` | key → route registry; warm unity routes for playing apps (seamless sliders), released 30 s after playback stops; rebuild on device/rate change; permission gating; watchdog. |
+| `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter, optional 10-band EQ). Realtime code: no allocations/locks in the IO block; EQ coefficients are swapped in between callbacks. |
+| `AppleMixCore/EQ.swift` | Curve, presets, biquad coefficients, and the unity-route rule (off/flat and silent apps stay untapped). |
+| `Audio/AudioEngine.swift` | key → route registry; apps at 100% stay untapped; leftover 100% taps are never rebuilt; failed starts and stalled taps stay held; rebuild on device/rate change; permission gating; stall watchdog. |
 | `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime/Phone). |
 | `Audio/OutputDevice(s).swift` | Default output volume/mute; output device list and switching. |
 | `Audio/BluetoothDevices.swift` | Paired-but-disconnected AirPods/headphones; connect from the menu. |
 | `Audio/AudioPermission.swift` | TCC preflight/request (SPI via dlsym); relaunch once after grant. |
 | `Audio/CoreAudioUtils.swift` | Property helpers + `AudioListener` (C-proc listener: block listeners can't be reliably removed). |
+| `Audio/MediaControls.swift` | Row prev/play-pause/next: MediaRemote for the now-playing app, Apple Events for Spotify/Music. |
 | `Model/MixerStore.swift` | Observable state, per-app settings persisted in UserDefaults (`appSettings` JSON). |
 | `UI/MixerView.swift` | Menu content. |
 

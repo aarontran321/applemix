@@ -11,28 +11,32 @@ struct DeviceMenu: View {
         let devices = bluetooth.isBluetoothOn ? bluetooth.pairedDisconnected : []
         let selected = store.outputs.first { $0.uid == store.defaultUID }
         let name = selected?.name ?? (store.deviceName.isEmpty ? "Output" : store.deviceName)
-        Menu {
-            Picker("System output", selection: Binding {
-                store.defaultUID
-            } set: { uid in
-                if let uid { store.setDefaultOutput(uid) }
-            }) {
+        MixerMenu(minWidth: 220, alignment: .leading) {
+            MixerMenuGroup {
+                MixerMenuSection(title: "Output")
                 ForEach(store.outputs) { output in
-                    Label(output.name, systemImage: output.symbol).tag(Optional(output.uid))
+                    MixerMenuRow(
+                        title: output.name,
+                        symbol: output.symbol,
+                        checked: output.uid == store.defaultUID,
+                        kind: .choice
+                    ) {
+                        store.setDefaultOutput(output.uid)
+                    }
                 }
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
             if !devices.isEmpty {
-                Section("Connect") {
+                MixerMenuGroup {
+                    MixerMenuSection(title: "Connect")
                     ForEach(devices) { device in
                         let connecting = bluetooth.connecting.contains(device.id)
-                        Button { bluetooth.connect(device.id) } label: {
-                            Label(connecting ? "\(device.name) — Connecting…" : device.name,
-                                  systemImage: "headphones")
+                        MixerMenuRow(
+                            title: connecting ? "\(device.name) — Connecting…" : device.name,
+                            symbol: "headphones",
+                            enabled: !connecting
+                        ) {
+                            bluetooth.connect(device.id)
                         }
-                        .disabled(connecting)
-                        .accessibilityLabel("Connect to \(device.name)")
                     }
                 }
             }
@@ -45,18 +49,15 @@ struct DeviceMenu: View {
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
             .padding(.trailing, 8)
             .frame(height: 26)
-            .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(hovering ? AnyShapeStyle(Color.white.opacity(0.12)) : AnyShapeStyle(.clear),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .onHover { hovering = $0 }
         .help("System output: \(name)")
         .accessibilityLabel("System output")
@@ -73,13 +74,17 @@ struct BluetoothStatus: View {
             bluetooth.connecting.contains($0.id) || bluetooth.errors[$0.id] != nil
         }
         ForEach(devices) { device in
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if bluetooth.connecting.contains(device.id) {
                     ProgressView()
                         .controlSize(.mini)
                         .frame(width: Layout.icon)
-                    Text("Connecting to \(device.name)…")
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Connecting to \(device.name)…")
+                            .foregroundStyle(.secondary)
+                        Text("Bluetooth can take several seconds. The mixer stays usable.")
+                            .foregroundStyle(.tertiary)
+                    }
                 } else if let error = bluetooth.errors[device.id] {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -89,7 +94,7 @@ struct BluetoothStatus: View {
                 }
             }
             .font(.caption)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
         }
     }
@@ -105,31 +110,39 @@ struct AppOutputButton: View {
         let uid = settings.deviceUID
         let selected = store.outputs.first { $0.uid == uid }
         let known = selected != nil
-        Menu {
-            Picker("Output", selection: Binding {
-                store.settings(for: app).deviceUID
-            } set: { store.setDevice($0, for: app) }) {
-                Label("System Default", systemImage: "speaker.wave.2").tag(nil as String?)
-                if let uid, !known {
-                    Text("Disconnected Output").tag(Optional(uid)).disabled(true)
+        MixerMenu(minWidth: 220, alignment: .leading) {
+            MixerMenuGroup {
+                MixerMenuRow(
+                    title: "System Default",
+                    symbol: "speaker.wave.2",
+                    checked: uid == nil,
+                    kind: .choice
+                ) {
+                    store.setDevice(nil, for: app)
                 }
-                Divider()
-                ForEach(store.outputs) { output in
-                    Label(output.name, systemImage: output.symbol).tag(Optional(output.uid))
+                if uid != nil, !known {
+                    MixerMenuRow(title: "Disconnected Output", checked: true, enabled: false, kind: .choice) {}
                 }
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
+            MixerMenuGroup {
+                ForEach(store.outputs) { output in
+                    MixerMenuRow(
+                        title: output.name,
+                        symbol: output.symbol,
+                        checked: output.uid == uid,
+                        kind: .choice
+                    ) {
+                        store.setDevice(output.uid, for: app)
+                    }
+                }
+            }
         } label: {
             Image(systemName: selected?.symbol ?? "speaker.wave.2")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(uid == nil ? AnyShapeStyle(.secondary) : (known ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange)))
-                .frame(width: 22, height: 22)
+                .frame(width: 20, height: Layout.line)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .help(uid == nil ? "System Default" : "Plays through \(selected?.name ?? "a disconnected output")")
         .accessibilityLabel("\(app.name) output")
         .accessibilityValue(selected?.name ?? "System Default")

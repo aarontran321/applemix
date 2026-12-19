@@ -1,17 +1,25 @@
+import AppleMixCore
 import ServiceManagement
 import SwiftUI
 
 /// Shared metrics. Every leading glyph (device chip, system speaker, app icons, gear) sits in an
 /// `icon`-wide column at the same x, so the menu reads as one aligned list.
 enum Layout {
-    static let width: CGFloat = 340
-    static let icon: CGFloat = 26
+    static let width: CGFloat = 312
+    static let icon: CGFloat = 22
     static let inset: CGFloat = 6
-    static let row: CGFloat = 44
-    static let caption: CGFloat = 26
-    static let maxList: CGFloat = 6 * row + caption
+    /// Panel padding is 10 and its corner 22, so inner tiles use 12 to stay concentric.
+    static let tileRadius: CGFloat = 12
+    static let line: CGFloat = 18
+    static let lineGap: CGFloat = 2
+    static let row: CGFloat = 2 * line + lineGap + 6
+    static let caption: CGFloat = 22
+    static let rowGap: CGFloat = 2
+    static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
     static let level: CGFloat = 44
     static let volumeStep: Float = 0.05
+    /// Expanded 10-band panel under one app row. Unused while the equalizer is backlogged.
+    static let eqPanel: CGFloat = 200
 }
 
 enum MixerFocus: Hashable {
@@ -25,41 +33,40 @@ struct MixerView: View {
     @State private var focused: MixerFocus?
     @State private var keyboardEngaged = false
     @State private var percentBuffer: String?
+    @State private var eqAppID: String?
+    @State private var menuVisible = false
     @FocusState private var menuFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             header
             if store.permissionNeeded {
                 PermissionBanner(open: store.openAudioPrivacySettings)
             }
-            HStack {
-                Text("Apps")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                Spacer(minLength: 0)
-                if !store.ignoredApps.isEmpty {
-                    Text("\(store.ignoredApps.count) ignored")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal, Layout.inset + 2)
             appList
             if !store.ignoredApps.isEmpty {
                 ignoredCaption
             }
-            Divider()
             MixerFooter(store: store)
         }
-        .padding(12)
+        .padding(10)
         .frame(width: Layout.width)
+        .floatingGlassPanel(cornerRadius: 22)
         .background(keyboardFocusAnchor)
+        .background(MenuWindowChrome())
         .onAppear {
             store.menuOpened()
             menuFocused = true
             resetKeyboard()
+            menuVisible = true
+        }
+        .onDisappear {
+            menuVisible = false
+            store.menuClosed()
+            MixerMenuPresenter.shared.dismiss()
+        }
+        .onChange(of: store.rows.filter(\.app.isPlaying).map(\.id)) {
+            if menuVisible { store.media.refreshAfterPlaybackChange() }
         }
         .onChange(of: store.outputs) { store.bluetooth.refresh() }
         .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }
@@ -88,8 +95,8 @@ struct MixerView: View {
             HStack(spacing: 8) {
                 Button(action: store.toggleSystemMute) {
                     Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
                         .frame(width: Layout.icon, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -99,6 +106,7 @@ struct MixerView: View {
                 Slider(value: Binding(get: { store.systemVolume }, set: store.setSystemVolume), in: 0...1)
                     .controlSize(.small)
                     .tint(store.systemMuted ? .gray : nil)
+                    .dragOnlySlider()
                     .accessibilityLabel("System volume")
                     .accessibilityValue(percent(store.systemVolume))
                 EditablePercentage(
@@ -108,16 +116,12 @@ struct MixerView: View {
                     onCommit: { store.setSystemVolume(Float($0) / 100) }
                 )
             }
-            .padding(4)
-            .background(keyboardEngaged && focused == .system
-                        ? AnyShapeStyle(.quaternary.opacity(0.7))
-                        : AnyShapeStyle(.clear),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .disabled(!store.canSetVolume)
             BluetoothStatus(bluetooth: store.bluetooth)
         }
-        .padding(Layout.inset)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .glassTile(cornerRadius: Layout.tileRadius, highlighted: keyboardEngaged && focused == .system)
     }
 
     @ViewBuilder private var appList: some View {
@@ -147,16 +151,23 @@ struct MixerView: View {
             let collapsible = !primary.isEmpty && !others.isEmpty
             let expanded = showOthers || !collapsible
             let visibleOthers = expanded ? others : []
-            let height = CGFloat(primary.count + visibleOthers.count) * Layout.row
+            let openEQ = EQFeature.surfaced && (primary + visibleOthers).contains { $0.app.id == eqAppID }
+            let eqExtra: CGFloat = openEQ ? Layout.eqPanel + 8 : 0
+            let rowCount = primary.count + visibleOthers.count
+            let gaps = CGFloat(max(0, rowCount - 1)) * Layout.rowGap
+            let height = CGFloat(rowCount) * Layout.row + gaps
                 + (others.isEmpty || !collapsible ? 0 : Layout.caption)
+                + eqExtra
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: Layout.rowGap) {
                         ForEach(primary) { row in
                             AppRow(app: row.app, store: store,
                                    dimmed: !row.app.isPlaying,
                                    focused: keyboardEngaged && focused == .app(row.app.id),
-                                   percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil)
+                                   percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil,
+                                   eqOpen: eqAppID == row.app.id,
+                                   onToggleEQ: { toggleEQ(row.app.id) })
                                 .id(MixerFocus.app(row.app.id))
                         }
                         if !others.isEmpty {
@@ -171,14 +182,16 @@ struct MixerView: View {
                                 ForEach(others) { row in
                                     AppRow(app: row.app, store: store, dimmed: true,
                                            focused: keyboardEngaged && focused == .app(row.app.id),
-                                           percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil)
+                                           percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil,
+                                           eqOpen: eqAppID == row.app.id,
+                                           onToggleEQ: { toggleEQ(row.app.id) })
                                         .id(MixerFocus.app(row.app.id))
                                 }
                             }
                         }
                     }
                 }
-                .frame(height: min(height, Layout.maxList))
+                .frame(height: min(height, Layout.maxList + eqExtra))
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: focused) { _, newFocus in
                     guard let newFocus else { return }
@@ -191,9 +204,14 @@ struct MixerView: View {
     }
 
     private var ignoredCaption: some View {
-        Menu {
-            ForEach(store.ignoredApps) { info in
-                Button("Stop Ignoring \(info.name)") { store.unignore(info.key) }
+        MixerMenu(minWidth: 200, alignment: .leading) {
+            MixerMenuGroup {
+                MixerMenuSection(title: "Ignored")
+                ForEach(store.ignoredApps) { info in
+                    MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
+                        store.unignore(info.key)
+                    }
+                }
             }
         } label: {
             HStack(spacing: 4) {
@@ -207,11 +225,15 @@ struct MixerView: View {
             .padding(.horizontal, Layout.inset + 2)
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .help("Ignored apps play at their normal volume")
         .accessibilityLabel("\(store.ignoredApps.count) ignored apps")
+    }
+
+    private func toggleEQ(_ id: String) {
+        guard EQFeature.surfaced else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            eqAppID = eqAppID == id ? nil : id
+        }
     }
 
     // MARK: - Keyboard
@@ -240,77 +262,105 @@ struct MixerView: View {
     }
 
     private func handleKey(_ keyPress: KeyPress) -> KeyPress.Result {
-        if NSApp.keyWindow?.firstResponder is NSTextView { return .ignored }
+        if textFieldIsEditing { return .ignored }
 
         if percentBuffer != nil {
             return handlePercentEntry(keyPress)
         }
 
-        let digit = digitSeed(keyPress)
-        let isM = keyPress.key == KeyEquivalent("m") || keyPress.characters.lowercased() == "m"
-        let recognized: Bool = {
-            switch keyPress.key {
-            case .upArrow, .downArrow, .leftArrow, .rightArrow: return true
-            default: return isM || digit != nil
-            }
-        }()
+        let digit = typedDigit(from: keyPress)
+        let muteKey = isMuteKey(keyPress)
+        let arrow = isArrowKey(keyPress.key)
+        guard keyboardEngaged || arrow || muteKey || digit != nil else { return .ignored }
 
         let order = focusOrder
         var target = focused
-        let woke: Bool
-        if !keyboardEngaged && recognized {
+        let firstPress = !keyboardEngaged
+        if firstPress {
             keyboardEngaged = true
             target = order.first
             focused = target
-            woke = true
-        } else {
-            woke = false
         }
 
-        switch keyPress.key {
-        case .upArrow:
-            if woke { return target == nil ? .ignored : .handled }
-            guard let target, let index = order.firstIndex(of: target), index > 0 else { return .ignored }
-            focused = order[index - 1]
-            return .handled
-        case .downArrow:
-            if woke { return target == nil ? .ignored : .handled }
-            guard let target, let index = order.firstIndex(of: target), index + 1 < order.count else { return .ignored }
-            focused = order[index + 1]
-            return .handled
-        case .leftArrow:
-            return adjustFocusedVolume(direction: -1, shift: keyPress.modifiers.contains(.shift), target: target)
-        case .rightArrow:
-            return adjustFocusedVolume(direction: +1, shift: keyPress.modifiers.contains(.shift), target: target)
-        default:
-            if let digit, keyPress.phase == .down, target != nil {
-                percentBuffer = digit
-                return .handled
-            }
-            return isM ? toggleFocusedMute(target) : .ignored
+        if keyPress.key == .upArrow {
+            if firstPress { return target == nil ? .ignored : .handled }
+            return moveFocus(in: order, from: target, by: -1)
         }
+        if keyPress.key == .downArrow {
+            if firstPress { return target == nil ? .ignored : .handled }
+            return moveFocus(in: order, from: target, by: 1)
+        }
+        if keyPress.key == .leftArrow {
+            return adjustFocusedVolume(direction: -1, shift: keyPress.modifiers.contains(.shift), target: target)
+        }
+        if keyPress.key == .rightArrow {
+            return adjustFocusedVolume(direction: +1, shift: keyPress.modifiers.contains(.shift), target: target)
+        }
+        if let digit, keyPress.phase == .down, target != nil {
+            percentBuffer = digit
+            return .handled
+        }
+        return muteKey ? toggleFocusedMute(target) : .ignored
+    }
+
+    private var textFieldIsEditing: Bool {
+        NSApp.keyWindow?.firstResponder is NSText
+    }
+
+    private func isArrowKey(_ key: KeyEquivalent) -> Bool {
+        key == .upArrow || key == .downArrow || key == .leftArrow || key == .rightArrow
+    }
+
+    private func isMuteKey(_ keyPress: KeyPress) -> Bool {
+        keyPress.key == KeyEquivalent("m") || keyPress.characters.lowercased() == "m"
+    }
+
+    private func moveFocus(in order: [MixerFocus], from target: MixerFocus?, by delta: Int) -> KeyPress.Result {
+        guard let target, let index = order.firstIndex(of: target) else { return .ignored }
+        let next = index + delta
+        guard order.indices.contains(next) else { return .ignored }
+        focused = order[next]
+        return .handled
     }
 
     private func handlePercentEntry(_ keyPress: KeyPress) -> KeyPress.Result {
-        if keyPress.characters == "\u{7f}" || keyPress.key == .delete {
-            let next = String((percentBuffer ?? "").dropLast())
-            percentBuffer = next.isEmpty ? nil : next
+        if isDeleteKey(keyPress) {
+            dropLastPercentDigit()
             return .handled
         }
-        switch keyPress.key {
-        case .return:
+        if keyPress.key == .return {
             commitPercentBuffer()
             return .handled
-        case .escape:
+        }
+        if keyPress.key == .escape {
             percentBuffer = nil
             return .handled
-        default:
-            if let digit = digitSeed(keyPress), keyPress.phase == .down {
-                let current = percentBuffer ?? ""
-                if current.count < 3 { percentBuffer = current + digit }
-            }
-            return .handled
         }
+        if let digit = typedDigit(from: keyPress), keyPress.phase == .down {
+            appendPercentDigit(digit)
+        }
+        return .handled
+    }
+
+    private func isDeleteKey(_ keyPress: KeyPress) -> Bool {
+        if keyPress.key == .delete { return true }
+        let chars = keyPress.characters
+        return chars == "\u{8}" || chars == "\u{7f}"
+    }
+
+    private func dropLastPercentDigit() {
+        guard var buffer = percentBuffer, !buffer.isEmpty else {
+            percentBuffer = nil
+            return
+        }
+        buffer.removeLast()
+        percentBuffer = buffer.isEmpty ? nil : buffer
+    }
+
+    private func appendPercentDigit(_ digit: String) {
+        let current = percentBuffer ?? ""
+        guard current.count < 3 else { return }
+        percentBuffer = current + digit
     }
 
     private func commitPercentBuffer() {
@@ -329,11 +379,13 @@ struct MixerView: View {
         }
     }
 
-    private func digitSeed(_ keyPress: KeyPress) -> String? {
-        guard keyPress.modifiers.intersection([.command, .control, .option]).isEmpty,
-              keyPress.characters.count == 1,
-              let ch = keyPress.characters.first,
-              ("0"..."9").contains(ch) else { return nil }
+    private func typedDigit(from keyPress: KeyPress) -> String? {
+        let mods = keyPress.modifiers
+        if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {
+            return nil
+        }
+        guard keyPress.characters.count == 1, let ch = keyPress.characters.first else { return nil }
+        guard ch.isASCII, ch.isNumber else { return nil }
         return String(ch)
     }
 
@@ -457,16 +509,16 @@ private struct OthersCaption: View {
     }
 
     private var label: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             if collapsible {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .frame(width: 10)
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 12)
             }
             Text(collapsible ? "Other apps" : "Not playing")
-                .font(.caption.weight(.semibold))
+                .font(.system(size: 11, weight: .semibold))
             Text("\(count)")
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 0)
         }
@@ -483,71 +535,130 @@ private struct AppRow: View {
     var dimmed = false
     var focused = false
     var percentBuffer: String?
+    var eqOpen = false
+    var onToggleEQ: () -> Void = {}
     @State private var hovering = false
 
     var body: some View {
         let settings = store.settings(for: app)
-        HStack(spacing: 6) {
-            muteButton(muted: settings.muted)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text(app.name)
-                        .font(.system(size: 13))
-                        .foregroundStyle(dimmed ? .secondary : .primary)
-                        .lineLimit(1)
-                        .help(app.name)
-                    if settings.pinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Pinned")
-                    }
-                    if let uid = settings.deviceUID {
-                        let output = store.outputs.first { $0.uid == uid }
-                        Text(output?.name ?? "Disconnected")
-                            .font(.system(size: 9))
-                            .foregroundStyle(output == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
-                            .lineLimit(1)
-                    }
-                    if settings.boost > 1 {
-                        Text("×\(Int(settings.boost))")
-                            .font(.system(size: 10, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.orange)
-                            .help("Boosted \(Int(settings.boost))×")
-                    }
-                    if let error = store.errors[app.id] {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.orange)
-                            .help(error)
-                    }
-                    Spacer(minLength: 0)
-                }
-                Slider(value: Binding(
-                    get: { settings.volume },
-                    set: { store.setVolume($0, for: app) }
-                ), in: 0...1)
-                .controlSize(.small)
-                .tint(settings.muted ? .gray : nil)
-                .accessibilityLabel("\(app.name) volume")
-                .accessibilityValue(levelDescription(settings))
+        VStack(alignment: .leading, spacing: 4) {
+            row(settings)
+            if EQFeature.surfaced && eqOpen {
+                EQPanel(app: app, store: store, playing: app.isPlaying)
             }
-            .opacity(settings.muted ? 0.55 : 1)
-            EditablePercentage(
-                value: settings.volume,
-                buffer: percentBuffer,
-                focused: focused,
-                onCommit: { store.setVolume(Float($0) / 100, for: app) }
-            )
-            AppOutputButton(store: store, app: app)
-            AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
         }
-        .padding(.leading, Layout.inset)
-        .padding(.trailing, 4)
-        .frame(height: Layout.row)
-        .background(focused || hovering ? AnyShapeStyle(.quaternary.opacity(0.6)) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, Layout.inset + 2)
+        .padding(.vertical, 3)
+        .frame(minHeight: Layout.row)
+        .background {
+            if focused || hovering {
+                RoundedRectangle(cornerRadius: Layout.tileRadius, style: .continuous)
+                    .fill(.white.opacity(focused ? 0.14 : 0.08))
+            }
+        }
         .onHover { hovering = $0 }
+    }
+
+    /// Two lines, like Control Center's sound tiles: name and row actions on top, slider and percent
+    /// below, so the slider keeps the full width. Transport sits with the name as one capsule.
+    /// Output and the options menu stay on the trailing edge, away from mute and from skip.
+    private func row(_ settings: AppSettings) -> some View {
+        HStack(spacing: 8) {
+            muteButton(muted: settings.muted)
+            VStack(alignment: .leading, spacing: Layout.lineGap) {
+                HStack(spacing: 4) {
+                    titleLine(settings)
+                        .opacity(settings.muted ? 0.55 : 1)
+                    if store.media.supports(app) {
+                        MediaButtons(app: app, media: store.media, hovering: hovering || focused)
+                            .padding(.leading, 2)
+                    }
+                    Spacer(minLength: 10)
+                    eqButton(settings)
+                    AppOutputButton(store: store, app: app)
+                    AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
+                }
+                .frame(height: Layout.line)
+                HStack(spacing: 6) {
+                    Slider(value: Binding(
+                        get: { settings.volume },
+                        set: { store.setVolume($0, for: app) }
+                    ), in: 0...1)
+                    .controlSize(.small)
+                    .tint(settings.muted ? .gray : nil)
+                    .dragOnlySlider()
+                    .opacity(settings.muted ? 0.55 : 1)
+                    .accessibilityLabel("\(app.name) volume")
+                    .accessibilityValue(levelDescription(settings))
+                    EditablePercentage(
+                        value: settings.volume,
+                        buffer: percentBuffer,
+                        focused: focused,
+                        onCommit: { store.setVolume(Float($0) / 100, for: app) }
+                    )
+                }
+                .frame(height: Layout.line)
+            }
+        }
+    }
+
+    private func titleLine(_ settings: AppSettings) -> some View {
+        HStack(spacing: 4) {
+            Text(app.name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(dimmed ? .secondary : .primary)
+                .lineLimit(1)
+                .layoutPriority(1)
+                .help(app.name)
+            if settings.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Pinned")
+            }
+            if let uid = settings.deviceUID {
+                let output = store.outputs.first { $0.uid == uid }
+                Text(output?.name ?? "Disconnected")
+                    .font(.system(size: 10))
+                    .foregroundStyle(output == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                    .lineLimit(1)
+            }
+            if settings.boost > 1 {
+                Text("×\(Int(settings.boost))")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.orange)
+                    .help("Boosted \(Int(settings.boost))×")
+            }
+            if let error = store.errors[app.id] {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                    .help(error)
+            }
+        }
+    }
+
+    @ViewBuilder private func eqButton(_ settings: AppSettings) -> some View {
+        if EQFeature.surfaced {
+            eqControl(settings)
+        }
+    }
+
+    private func eqControl(_ settings: AppSettings) -> some View {
+        let active = settings.eq.affectsAudio
+        return Button(action: onToggleEQ) {
+            Image(systemName: "slider.vertical.3")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(active ? AnyShapeStyle(.orange) : AnyShapeStyle(eqOpen ? .primary : .secondary))
+                .frame(width: 16, height: Layout.line)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .layoutPriority(2)
+        .help(eqOpen ? "Hide equalizer" : "Equalizer")
+        .accessibilityLabel(eqOpen ? "Hide equalizer for \(app.name)" : "Equalizer for \(app.name)")
+        .accessibilityValue(active ? "On" : "Off")
     }
 
     /// Clicking the icon mutes, like Control Center. A badge shows the state (always when muted, on hover otherwise).
@@ -601,6 +712,50 @@ private struct AppRow: View {
     }
 }
 
+/// Previous / play-pause / next as one capsule, so the three hits read as a single control.
+private struct MediaButtons: View {
+    let app: AudioApp
+    let media: MediaControls
+    let hovering: Bool
+
+    var body: some View {
+        let playing = media.isPlaying(app)
+        HStack(spacing: 0) {
+            button("backward.fill", label: "Previous track", prominent: false) {
+                media.send(.previous, to: app)
+            }
+            button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", prominent: true) {
+                media.send(.togglePlayPause, to: app)
+            }
+            button("forward.fill", label: "Next track", prominent: false) {
+                media.send(.next, to: app)
+            }
+        }
+        .padding(.horizontal, 3)
+        .background {
+            Capsule(style: .continuous)
+                .fill(.white.opacity(hovering ? 0.16 : 0.11))
+        }
+        .fixedSize()
+        .layoutPriority(2)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Playback, \(app.name)")
+    }
+
+    private func button(_ symbol: String, label: String, prominent: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: prominent ? 11 : 10, weight: .semibold))
+                .foregroundStyle(hovering || prominent ? .primary : .secondary)
+                .frame(width: prominent ? 22 : 20, height: Layout.line)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel("\(label), \(app.name)")
+    }
+}
+
 /// Options that stay off the percent control: mute, boost, pin, ignore, reset.
 private struct AppOptionsMenu: View {
     let app: AudioApp
@@ -609,37 +764,47 @@ private struct AppOptionsMenu: View {
     let hovering: Bool
 
     var body: some View {
-        Menu {
-            Button(settings.muted ? "Unmute" : "Mute") { store.toggleMute(app) }
-            Section("Boost") {
-                Picker("Boost", selection: Binding(get: { settings.boost }, set: { store.setBoost($0, for: app) })) {
-                    ForEach(AppSettings.boostLevels, id: \.self) { level in
-                        Text(level == 1 ? "Off" : "\(Int(level))×").tag(level)
+        MixerMenu(minWidth: 168, alignment: .leading) {
+            MixerMenuGroup {
+                MixerMenuRow(title: settings.muted ? "Unmute" : "Mute") {
+                    store.toggleMute(app)
+                }
+            }
+            MixerMenuGroup {
+                MixerMenuSection(title: "Boost")
+                ForEach(AppSettings.boostLevels, id: \.self) { level in
+                    MixerMenuRow(
+                        title: level == 1 ? "Off" : "\(Int(level))×",
+                        checked: settings.boost == level,
+                        kind: .choice
+                    ) {
+                        store.setBoost(level, for: app)
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
             }
-            Divider()
-            Button(settings.pinned ? "Unpin" : "Pin") { store.togglePin(app) }
-            Button("Ignore") { store.ignore(app) }
-                .disabled(app.id.hasPrefix("pid:"))
-            Divider()
-            Button("Reset to Defaults") { store.reset(app) }
-                .disabled(settings.isDefaultMix)
+            MixerMenuGroup {
+                MixerMenuRow(title: settings.pinned ? "Unpin" : "Pin") {
+                    store.togglePin(app)
+                }
+                MixerMenuRow(title: "Ignore", enabled: !app.id.hasPrefix("pid:")) {
+                    store.ignore(app)
+                }
+            }
+            MixerMenuGroup {
+                MixerMenuRow(title: "Reset to Defaults", enabled: !settings.isDefaultMix) {
+                    store.reset(app)
+                }
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(hovering ? .primary : .secondary)
-                .frame(width: 18, height: 22)
+                .frame(width: 18, height: Layout.line)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .help("Boost, pin, ignore, and reset")
         .accessibilityLabel("\(app.name) options")
-        .opacity(hovering ? 1 : 0.55)
+        .opacity(hovering ? 1 : 0.72)
     }
 }
 
@@ -669,46 +834,67 @@ private struct MixerFooter: View {
     @Bindable var store: MixerStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 settingsMenu
-                Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-                    .buttonStyle(.plain)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Layout.inset + 2)
+            .background {
+                Button("Quit Apple Mix") { NSApp.terminate(nil) }
                     .keyboardShortcut("q", modifiers: .command)
-                    .help("Quit AppleMix (⌘Q)")
-                    .accessibilityLabel("Quit AppleMix")
-                    .padding(.trailing, Layout.inset + 2)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
             }
             if let error = store.loginError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Layout.inset)
+                    .padding(.horizontal, 8)
             }
         }
     }
 
     private var settingsMenu: some View {
         let attention = store.loginNeedsApproval || store.loginError != nil
-        return Menu {
-            Toggle("Show Only Playing Apps", isOn: $store.showOnlyPlaying)
-            Toggle("Launch at Login", isOn: Binding(get: { store.launchAtLogin },
-                                                   set: { store.setLaunchAtLogin($0) }))
-            if store.loginNeedsApproval {
-                Button("Approve in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+        return MixerMenu(minWidth: 220, alignment: .leading, edge: .below) {
+            MixerMenuGroup {
+                MixerMenuRow(title: "Show Only Playing Apps", checked: store.showOnlyPlaying,
+                             kind: .toggle, dismissOnClick: false) {
+                    store.showOnlyPlaying.toggle()
+                }
+                MixerMenuRow(title: "Launch at Login", checked: store.launchAtLogin,
+                             kind: .toggle, dismissOnClick: false) {
+                    store.setLaunchAtLogin(!store.launchAtLogin)
+                }
+                if store.loginNeedsApproval {
+                    MixerMenuRow(title: "Approve in Login Items…") {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                }
             }
             if store.permissionNeeded {
-                Divider()
-                Button("Open Privacy Settings…", action: store.openAudioPrivacySettings)
+                MixerMenuGroup {
+                    MixerMenuRow(title: "Open Privacy Settings…") {
+                        store.openAudioPrivacySettings()
+                    }
+                }
             }
             if !store.ignoredApps.isEmpty {
-                Divider()
-                ForEach(store.ignoredApps) { info in
-                    Button("Stop Ignoring \(info.name)") { store.unignore(info.key) }
+                MixerMenuGroup {
+                    MixerMenuSection(title: "Ignored")
+                    ForEach(store.ignoredApps) { info in
+                        MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
+                            store.unignore(info.key)
+                        }
+                    }
+                }
+            }
+            MixerMenuGroup {
+                MixerMenuRow(title: "Quit Apple Mix…") {
+                    NSApp.terminate(nil)
                 }
             }
         } label: {
@@ -723,10 +909,6 @@ private struct MixerFooter: View {
                 .frame(width: Layout.icon, height: 22)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .padding(.leading, Layout.inset)
         .help("Settings")
         .accessibilityLabel("Settings")
         .accessibilityValue(attention ? "Needs attention" : "")
