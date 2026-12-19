@@ -27,7 +27,7 @@ Three steps, about a minute. Volumes below 100% won't work until step 3 is done.
 
    Prefer a download or Homebrew? See [other ways to install](#other-ways-to-install).
 
-2. **Click the speaker icon in the menu bar.** Every app that is playing sound has its own row and slider.
+2. **Click the speaker icon in the menu bar.** A glass mixer opens under the icon. Every app that is playing sound has its own row and slider.
 
 3. **Lower an app and allow the permission.** The first time you turn an app below 100%, macOS asks for
    **System Audio Recording**. Allow it, or turn on AppleMix under
@@ -55,12 +55,16 @@ Or open it, click **Done**, then go to **System Settings → Privacy & Security*
 
 ## How it works
 
-- **A slider per app.** Each app making sound gets its own volume, independent of the others and of the system volume.
+The mixer is a glass panel under the menu bar icon. Each app row has the name and controls on top, and the slider underneath.
+
+- **A slider per app.** Each app making sound gets its own volume, independent of the others and of the system volume. Drag the slider; the scroll wheel scrolls the list instead of changing volume.
 - **Mute by clicking the app's icon.** Click it again to unmute.
-- **Boost.** An app's options menu (**⋯**) can push a quiet app to 2×, 3× or 4×, with a limiter so it doesn't clip.
-- **A different output per app.** Send a call to your headphones while music plays on the speakers. The output menu at the top switches the system output and connects paired AirPods or headphones.
+- **Playback buttons.** Previous, play/pause and next sit in one capsule beside the name of the app macOS is treating as now playing (a browser, Podcasts, and so on). Spotify and Music always show the buttons. The first click on Spotify or Music asks once for Automation access.
+- **Boost.** The row's **⋯** menu can push a quiet app to 2×, 3× or 4×, with a limiter so it doesn't clip.
+- **A different output per app.** The output button on the row sends that app to another device, so a call can go to headphones while music plays on the speakers. The output menu at the top of the mixer switches the system output and connects paired AirPods or headphones.
+- **Dropdowns.** Output, the row **⋯** menu, settings, and ignored apps open as glass menus that match the mixer, with grouped rows and a check on the current choice.
 - **Pin and ignore.** Pin an app to keep its row when it's silent. Ignore an app to leave its audio completely alone.
-- **Keyboard.** With the menu open, ↑ and ↓ pick a row, ← and → change its volume, **M** mutes, and typing a number then Return sets that percent. You can also click a percent and type it.
+- **Keyboard.** With the mixer open, ↑ and ↓ pick a row, ← and → change its volume, **M** mutes, and typing a number then Return sets that percent. You can also click a percent and type it.
 - **Remembers each app.** Volume, mute, boost and output come back the next time the app plays.
 - **Calls stay loud.** FaceTime and phone calls don't duck or mute apps you've turned down.
 - **No driver.** AppleMix uses the Core Audio process taps built into macOS 14.4. There's no audio driver or kernel extension to install, and quitting AppleMix puts every app back to normal right away.
@@ -75,6 +79,8 @@ For the details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Apps sound quiet or muted below 100% | The System Audio Recording permission is missing, or was granted to an older build. Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove AppleMix with **−**, add it again with **+** (or lower an app and allow it when asked), then quit and reopen AppleMix. |
 | macOS won't open AppleMix, saying it can't verify the app | This happens with a browser download or Homebrew. Run the `xattr` command in [other ways to install](#other-ways-to-install) once, or use **Open Anyway**. |
 | An app isn't in the list | Only apps that are playing sound get a row. Apps that played earlier are under the **Other apps** row; pin one to keep it at the top. If **Show Only Playing Apps** is on in the settings menu (gear icon), turn it off. |
+| Playback buttons are missing on a row | They appear on Spotify and Music, and on whichever app macOS currently treats as now playing. Other apps don't get them, because macOS only lets AppleMix drive that now-playing app. |
+| Spotify or Music asks for Automation | Allow it. AppleMix uses that once to send play, pause and skip when those apps aren't the system now-playing app. |
 | I want a different volume for each browser tab | Not possible: macOS gives AppleMix one audio stream per app, so all tabs in a browser share its slider. |
 
 ## Security and privacy
@@ -82,6 +88,7 @@ For the details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 AppleMix needs the System Audio Recording permission because that is how macOS lets an app pass another app's sound through its own volume control. Here is exactly what it does with it.
 
 - **Audio.** Each app's sound goes straight from that app, through AppleMix's volume control, to your output, in memory. AppleMix never records, stores or sends audio.
+- **Playback.** Previous, play/pause and next talk to the now-playing app through macOS, or to Spotify and Music through Automation if you allow it. AppleMix does not read track titles or listening history.
 - **Network.** None. AppleMix makes no network requests: no analytics, telemetry, crash reporting or update checks.
 - **Your data.** Settings (per-app volumes, pins, ignored apps) are kept in AppleMix's own preferences on your Mac, under `dev.applemix.AppleMix`, and nowhere else.
 - **Installing.** AppleMix is not notarized by Apple. The [install script](install.sh) avoids the macOS first-launch check because `curl` downloads aren't quarantined. It checks that the download's signature is intact and that it is AppleMix instead, and installs nothing if not.
