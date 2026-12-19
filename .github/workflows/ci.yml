@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# The token can read the repository and nothing else. Nothing here publishes.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      # Actions are pinned to a full commit, not a tag that can be moved.
+      # Dependabot proposes updates (.github/dependabot.yml).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Process taps need the macOS 14.4 SDK or later.
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun --show-sdk-version
+
+      # Same check Tools/release.sh and the release workflow run.
+      - name: Run tests
+        run: |
+          if [ -d Tests ]; then
+            swift test
+          else
+            echo "::notice::No test target yet; compiling only"
+            swift build
+          fi
+
+      # Signed ad hoc, since CI holds no certificate.
+      - name: Build app
+        run: SIGN_ID=- scripts/build-app.sh
+
+      # The same checks the release workflow insists on before it publishes.
+      - name: Check signature, hardening and architectures
+        run: |
+          APP=build/AppleMix.app
+          codesign --verify --deep --strict "$APP"
+          codesign -dvv "$APP" 2>&1 | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' \
+            || { echo "::error::hardened runtime is off"; exit 1; }
+          if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then
+            echo "::error::build carries the get-task-allow debugging entitlement"; exit 1
+          fi
+          ARCHS="$(lipo -archs "$APP/Contents/MacOS/AppleMix")"
+          for arch in arm64 x86_64; do
+            grep -qw "$arch" <<<"$ARCHS" || { echo "::error::binary is missing $arch (has: $ARCHS)"; exit 1; }
+          done
+          echo "Build is hardened and universal ($ARCHS)"

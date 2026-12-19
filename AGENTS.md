@@ -17,7 +17,19 @@ open build/AppleMix.app
   is attributed to the terminal.
 - Signing: the script picks the first `Apple Development` / `Developer ID Application` identity, so the
   permission survives rebuilds. With ad-hoc signing every build loses the permission, and taps then
-  deliver ~-30 dB audio, so the app seems "silent below 100%". Override with `SIGN_ID=...`.
+  deliver ~-30 dB audio, so the app seems "silent below 100%". Override with `SIGN_ID=...`
+  (`SIGN_ID=-` forces ad-hoc, as CI does).
+
+## Release
+
+- The version lives only in `Resources/Info.plist`. Note each change under `## [Unreleased]` in `CHANGELOG.md`.
+- `Tools/release.sh [patch|minor|major|X.Y.Z]` on a clean, current `main`: tests, bumps Info.plist and
+  `Casks/applemix.rb`, dates the changelog, commits `chore: release X.Y.Z`, tags `vX.Y.Z`, pushes.
+  It builds and publishes nothing locally.
+- The tag runs `.github/workflows/release.yml`: build, sign (certificate secrets, else ad hoc with a
+  warning in the notes), optional notarization, checks, then `gh release create` with
+  `AppleMix-X.Y.Z.zip`, its `.sha256` and `AppleMix.zip` (what `install.sh` downloads).
+- `.github/workflows/ci.yml` runs tests and an ad-hoc hardened universal build on every push and PR.
 
 ## Layout
 
