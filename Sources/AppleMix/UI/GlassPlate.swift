@@ -33,14 +33,6 @@ extension View {
             .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
             .padding(GlassMetrics.shadowMargin)
     }
-
-    /// A tile inside the panel: a lift with no border, so the header and each row read as inset cards.
-    func glassTile(cornerRadius: CGFloat, highlighted: Bool = false) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.white.opacity(highlighted ? 0.16 : 0.09))
-        }
-    }
 }
 
 /// The menu window draws its own rim and shadow around the content's bounds, which shows up as a
