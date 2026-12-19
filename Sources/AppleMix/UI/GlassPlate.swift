@@ -54,24 +54,21 @@ extension View {
             .clipShape(shape)
     }
 
-    /// Soft inset card inside the panel. Glass, not a flat fill, so the desktop still shows through.
-    @ViewBuilder func glassTile(cornerRadius: CGFloat, kind: GlassTileKind = .row, highlighted: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26, *) {
-            self.glassEffect(.clear.tint(Color.white.opacity(tileOpacity(kind: kind, highlighted: highlighted) * 0.6)), in: shape)
-        } else {
-            background {
-                shape.fill(.white.opacity(tileOpacity(kind: kind, highlighted: highlighted)))
-            }
+    /// Soft inset card inside the panel. A faint lift only, so the panel glass
+    /// and the wallpaper still show through the card.
+    func glassTile(cornerRadius: CGFloat, kind: GlassTileKind = .row, highlighted: Bool = false) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.white.opacity(tileOpacity(kind: kind, highlighted: highlighted)))
         }
     }
 
     private func tileOpacity(kind: GlassTileKind, highlighted: Bool) -> Double {
         switch kind {
         case .header:
-            return highlighted ? 0.06 : 0.03
+            return highlighted ? 0.05 : 0.02
         case .row:
-            return highlighted ? 0.08 : 0.05
+            return highlighted ? 0.07 : 0.04
         }
     }
 }
