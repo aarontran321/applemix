@@ -1,4 +1,5 @@
 import AppKit
+import AppleMixCore
 import CoreAudio
 import Darwin
 
@@ -16,10 +17,13 @@ final class AudioProcessMonitor {
 
     /// System audio services → the user-facing apps they play for. FaceTime and Phone calls
     /// (including Continuity calls) are played by avconferenced, never by the app itself.
-    private static let serviceOwners: [String: [String]] = [
-        "com.apple.avconferenced": ["com.apple.FaceTime", "com.apple.mobilephone"],
-    ]
+    private static let serviceOwners = CallAttribution.serviceOwners
     var onChange: (() -> Void)?
+    /// Last FaceTime or Phone that was frontmost. Used when a call starts in the background.
+    private var lastActiveCallApp: String?
+    /// Call app that owns the live shared service. Held so focusing the other call app
+    /// does not move the row or apply that app's saved volume mid-call.
+    private var heldCallOwner: String?
 
     private var listListener: AudioListener?
     /// IsRunningOutput is the playing flag, but it does not notify for every client.
@@ -105,6 +109,7 @@ final class AudioProcessMonitor {
         guard let bundleID else { return true }
         if idleWatch.contains(bundleID) { return true }
         if idleWatch.contains(where: { bundleID.hasPrefix($0 + ".") }) { return true }
+        if CallAttribution.isCallApp(bundleID) { return idleWatch.contains(where: CallAttribution.isCallApp) }
         if let owners = Self.serviceOwners[bundleID], owners.contains(where: idleWatch.contains) { return true }
         if bundleID.hasPrefix("com.apple.WebKit") { return true }
         return false
@@ -129,6 +134,7 @@ final class AudioProcessMonitor {
         // keep per-process listeners. A 100% app must not leave a tap or a wakeup behind.
         if !menuOpen && idleWatch.isEmpty {
             outputListeners.removeAll()
+            heldCallOwner = nil
             guard !apps.isEmpty else { return }
             apps = []
             onChange?()
@@ -147,6 +153,12 @@ final class AudioProcessMonitor {
         }
         var grouped: [String: AudioApp] = [:]
         var keptListeners = Set<AudioObjectID>()
+        let regular = regularApps()
+        if let active = regular.first(where: { $0.isActive })?.bundleIdentifier,
+           CallAttribution.isCallApp(active) {
+            lastActiveCallApp = active
+        }
+        var sawPlayingCallService = false
 
         for id in ids.sorted() {
             let pid = readProperty(id, kAudioProcessPropertyPID, initial: pid_t(0))
@@ -157,17 +169,26 @@ final class AudioProcessMonitor {
             if !menuOpen && !mayBelongToWatch(bundleID, pid: pid) { continue }
             let running = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))
             let playing = running == 1
-            let owner = owningApp(pid: pid, bundleID: bundleID, regular: regularApps())
+            let owner = owningApp(pid: pid, bundleID: bundleID, regular: regular)
+            if playing && CallAttribution.isCallService(bundleID) { sawPlayingCallService = true }
             // Ownerless processes are shown only while playing, and never macOS services
             // (e.g. avconferenced holding the mic for calls/Continuity): they aren't media.
-            guard owner != nil || (playing && !isSystemProcess(pid)) else { continue }
+            // A playing call service with no running FaceTime or Phone still gets a row
+            // so the call is not hidden.
+            let callServiceFallback = playing && CallAttribution.isCallService(bundleID)
+            guard owner != nil || (playing && !isSystemProcess(pid)) || callServiceFallback else { continue }
 
             let ownerPID = owner?.processIdentifier ?? pid
             let ownerBundleID = owner == nil ? bundleID : owner?.bundleIdentifier
             let key = ownerBundleID ?? "pid:\(ownerPID)"
             // Closed menu: a 100% app is not listed and gets no running listener, so its
             // playback does not wake us and cannot keep a tap.
-            if !menuOpen && !idleWatch.contains(key) { continue }
+            if !menuOpen && !idleWatch.contains(key) {
+                let watchingCall = idleWatch.contains(where: CallAttribution.isCallApp)
+                if !(watchingCall && (CallAttribution.isCallApp(key) || CallAttribution.isCallService(key))) {
+                    continue
+                }
+            }
             if outputListeners[id] == nil {
                 let listeners = [
                     listen(id, kAudioProcessPropertyIsRunningOutput),
@@ -185,6 +206,19 @@ final class AudioProcessMonitor {
             grouped[key] = app
         }
 
+        if menuOpen {
+            for app in regular {
+                guard let bundleID = app.bundleIdentifier, CallAttribution.isCallApp(bundleID) else { continue }
+                if grouped[bundleID] == nil {
+                    grouped[bundleID] = AudioApp(
+                        id: bundleID, name: app.localizedName ?? bundleID, pid: app.processIdentifier,
+                        processObjectIDs: [], isPlaying: false
+                    )
+                }
+            }
+        }
+        if !sawPlayingCallService { heldCallOwner = nil }
+
         outputListeners = outputListeners.filter { keptListeners.contains($0.key) }
         let updated = grouped.values.sorted { $0.id < $1.id }
         guard updated != apps else { return }
@@ -196,7 +230,13 @@ final class AudioProcessMonitor {
         // Some apps play through a shared system service rather than their own process.
         if let bundleID, let apps = Self.serviceOwners[bundleID] {
             let candidates = regular.filter { apps.contains($0.bundleIdentifier ?? "") }
-            return candidates.first(where: \.isActive) ?? candidates.first
+            let running = candidates.compactMap(\.bundleIdentifier)
+            let active = candidates.first(where: \.isActive)?.bundleIdentifier
+            guard let chosen = CallAttribution.owner(
+                running: running, active: active, lastActive: lastActiveCallApp, held: heldCallOwner
+            ) else { return nil }
+            heldCallOwner = chosen
+            return candidates.first(where: { $0.bundleIdentifier == chosen })
         }
         if let responsible = responsiblePID?(pid),
            let app = regular.first(where: { $0.processIdentifier == responsible }) {
@@ -210,10 +250,11 @@ final class AudioProcessMonitor {
         }
         guard let bundleID else { return nil }
         // Prefer the most specific ID if the user has related apps running.
-        return regular.filter {
-            guard let prefix = $0.bundleIdentifier else { return false }
-            return bundleID == prefix || bundleID.hasPrefix(prefix + ".")
-        }.max { ($0.bundleIdentifier?.count ?? 0) < ($1.bundleIdentifier?.count ?? 0) }
+        let runningIDs = regular.compactMap(\.bundleIdentifier)
+        guard let ownerID = CallAttribution.appBundleID(forProcess: bundleID, runningAppIDs: runningIDs) else {
+            return nil
+        }
+        return regular.first { $0.bundleIdentifier == ownerID }
     }
 }
 

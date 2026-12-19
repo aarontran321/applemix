@@ -141,6 +141,13 @@ final class MixerStore {
         result.append(contentsOf: playing.map { MixerRow(app: $0) })
 
         var seen = Set(playing.map(\.id))
+        let callPlaying = playing.contains { CallAttribution.isCallApp($0.id) || CallAttribution.isCallService($0.id) }
+        if callPlaying {
+            for app in live where !app.isPlaying && CallAttribution.isCallApp(app.id) && !seen.contains(app.id) {
+                result.append(MixerRow(app: app))
+                seen.insert(app.id)
+            }
+        }
         for app in live where !app.isPlaying && settings(for: app).pinned {
             result.append(MixerRow(app: app))
             seen.insert(app.id)
