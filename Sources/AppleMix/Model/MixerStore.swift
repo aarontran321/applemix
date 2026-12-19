@@ -79,14 +79,6 @@ final class MixerStore {
     @ObservationIgnored private var holdDrops: [String: DispatchWorkItem] = [:]
 
     private(set) var errors: [String: String] = [:]
-    /// Linear pre-gain peak per app that currently has a route. Not observed: the meter views
-    /// poll this while the menu is open, so a level change doesn't redraw the whole row.
-    /// Empty while the menu is closed, and missing for an app with no route. Never starts a tap.
-    @ObservationIgnored private var peaks: [String: Float] = [:]
-    @ObservationIgnored private var metersActive = false
-    @ObservationIgnored private var peakTimer: Timer?
-    @ObservationIgnored private var meterSawWindow = false
-    @ObservationIgnored private var meterStarted = Date()
     private(set) var deviceName = ""
     private(set) var outputs: [AudioOutput] = []
     private(set) var defaultUID: String?
@@ -503,67 +495,15 @@ final class MixerStore {
         refreshHolds()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }
-        startPeakUpdates()
     }
 
-    /// Menu closed: stop peak reads, drop the device list, stop watching apps that are at 100%,
+    /// Menu closed: drop the device list, stop watching apps that are at 100%,
     /// and drop connect errors.
     func menuClosed() {
-        stopPeakUpdates()
         bluetooth.setMenuOpen(false)
         outputDevices = nil
         monitor.setIdleWatch(keysNeedingTap())
         monitor.setMenuOpen(false)
-    }
-
-    /// Nil when the menu is closed or this app has no route. Does not create a tap.
-    func peak(for key: String) -> Float? {
-        guard metersActive else { return nil }
-        return peaks[key]
-    }
-
-    private func startPeakUpdates() {
-        metersActive = true
-        meterSawWindow = false
-        meterStarted = Date()
-        engine.setMetering(true)
-        pullPeaks()
-        guard peakTimer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tickPeaks() }
-        }
-        timer.tolerance = 1.0 / 60.0
-        RunLoop.main.add(timer, forMode: .common)
-        peakTimer = timer
-    }
-
-    private func stopPeakUpdates() {
-        peakTimer?.invalidate()
-        peakTimer = nil
-        metersActive = false
-        engine.setMetering(false)
-        peaks = [:]
-    }
-
-    private func tickPeaks() {
-        if menuIsVisible {
-            meterSawWindow = true
-            pullPeaks()
-            return
-        }
-        // onAppear can run before the panel is on screen. Once it has been shown, or it
-        // never appears, stop so a closed menu does not keep reading routes.
-        let gaveUp = Date().timeIntervalSince(meterStarted) > 0.5
-        if meterSawWindow || gaveUp { stopPeakUpdates() }
-    }
-
-    private var menuIsVisible: Bool {
-        NSApp.windows.contains { $0.isVisible && $0.frame.width >= Layout.width - 1 }
-    }
-
-    private func pullPeaks() {
-        let next = engine.peakLevels()
-        if next != peaks { peaks = next }
     }
 
     func refreshLoginStatus() {
@@ -587,7 +527,6 @@ final class MixerStore {
     }
 
     func shutdown() {
-        stopPeakUpdates()
         bluetooth.setMenuOpen(false)
         monitor.stop()
         outputDevices?.onChange = nil
