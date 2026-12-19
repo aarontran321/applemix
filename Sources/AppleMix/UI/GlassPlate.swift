@@ -34,11 +34,11 @@ extension View {
             .padding(GlassMetrics.shadowMargin)
     }
 
-    /// A tile inside the panel: a faint lift, no border, so sections read as layers of one surface.
+    /// A tile inside the panel: a lift with no border, so the header and each row read as inset cards.
     func glassTile(cornerRadius: CGFloat, highlighted: Bool = false) -> some View {
         background {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.white.opacity(highlighted ? 0.14 : 0.07))
+                .fill(.white.opacity(highlighted ? 0.16 : 0.09))
         }
     }
 }

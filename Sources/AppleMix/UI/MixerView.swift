@@ -9,13 +9,16 @@ enum Layout {
     static let width: CGFloat = 312
     static let icon: CGFloat = 22
     static let inset: CGFloat = 6
-    /// Panel padding is 10 and its corner 22, so inner tiles use 12 to stay concentric.
-    static let tileRadius: CGFloat = 12
+    /// Panel padding is 10 and its corner 22, so inner tiles use 14 with a clearer inset.
+    static let tileRadius: CGFloat = 14
+    static let tilePadH: CGFloat = 10
+    static let tilePadV: CGFloat = 8
     static let line: CGFloat = 18
     static let lineGap: CGFloat = 2
-    static let row: CGFloat = 2 * line + lineGap + 6
+    static let row: CGFloat = 2 * line + lineGap + tilePadV * 2
     static let caption: CGFloat = 22
-    static let rowGap: CGFloat = 2
+    /// Gap between the header tile, each app tile, and the footer.
+    static let rowGap: CGFloat = 8
     /// Two wrapped caption lines for a route error under the slider.
     static let routeError: CGFloat = 28
     static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
@@ -121,8 +124,8 @@ struct MixerView: View {
             .disabled(!store.canSetVolume)
             BluetoothStatus(bluetooth: store.bluetooth)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Layout.tilePadH)
+        .padding(.vertical, Layout.tilePadV)
         .glassTile(cornerRadius: Layout.tileRadius, highlighted: keyboardEngaged && focused == .system)
     }
 
@@ -149,6 +152,9 @@ struct MixerView: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 72)
+            .padding(.horizontal, Layout.tilePadH)
+            .padding(.vertical, Layout.tilePadV)
+            .glassTile(cornerRadius: Layout.tileRadius)
             .accessibilityElement(children: .combine)
         } else {
             let collapsible = !primary.isEmpty && !others.isEmpty
@@ -524,15 +530,10 @@ private struct AppRow: View {
                 EQPanel(app: app, store: store, playing: app.isPlaying)
             }
         }
-        .padding(.horizontal, Layout.inset + 2)
-        .padding(.vertical, 3)
+        .padding(.horizontal, Layout.tilePadH)
+        .padding(.vertical, Layout.tilePadV)
         .frame(minHeight: routeError == nil ? Layout.row : Layout.row + Layout.routeError)
-        .background {
-            if focused || hovering {
-                RoundedRectangle(cornerRadius: Layout.tileRadius, style: .continuous)
-                    .fill(.white.opacity(focused ? 0.14 : 0.08))
-            }
-        }
+        .glassTile(cornerRadius: Layout.tileRadius, highlighted: focused || hovering)
         .onHover { hovering = $0 }
     }
 
