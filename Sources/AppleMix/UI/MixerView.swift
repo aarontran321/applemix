@@ -9,18 +9,17 @@ enum Layout {
     static let width: CGFloat = 312
     static let icon: CGFloat = 22
     static let inset: CGFloat = 6
-    /// Soft inset cards inside the panel. Fill only, no stroke.
     static let tileRadius: CGFloat = 16
-    static let tilePadH: CGFloat = 10
-    static let tilePadV: CGFloat = 8
+    static let tilePadH: CGFloat = 4
+    static let tilePadV: CGFloat = 6
     static let line: CGFloat = 18
     static let lineGap: CGFloat = 2
     static let row: CGFloat = 2 * line + lineGap + tilePadV * 2
     static let caption: CGFloat = 22
-    /// Gap between the header card and the first app card.
-    static let headerGap: CGFloat = 18
-    /// Gap between app cards.
-    static let rowGap: CGFloat = 6
+    /// Gap between the header and the first app row.
+    static let headerGap: CGFloat = 10
+    /// Gap between app rows.
+    static let rowGap: CGFloat = 8
     /// Two wrapped caption lines for a route error under the slider.
     static let routeError: CGFloat = 28
     static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
@@ -43,7 +42,6 @@ struct MixerView: View {
     @State private var percentBuffer: String?
     @State private var eqAppID: String?
     @State private var menuVisible = false
-    @State private var headerHovering = false
     @FocusState private var menuFocused: Bool
 
     var body: some View {
@@ -61,6 +59,7 @@ struct MixerView: View {
         }
         .padding(12)
         .frame(width: Layout.width)
+        .environment(\.colorScheme, .dark)
         .floatingGlassPanel(cornerRadius: 22)
         .background(keyboardFocusAnchor)
         .background(MenuWindowChrome())
@@ -130,12 +129,6 @@ struct MixerView: View {
         }
         .padding(.horizontal, Layout.tilePadH)
         .padding(.vertical, Layout.tilePadV)
-        .glassTile(
-            cornerRadius: Layout.tileRadius,
-            kind: .header,
-            highlighted: headerHovering || (keyboardEngaged && focused == .system)
-        )
-        .onHover { headerHovering = $0 }
     }
 
     @ViewBuilder private var appList: some View {
@@ -163,7 +156,6 @@ struct MixerView: View {
             .frame(maxWidth: .infinity, minHeight: 72)
             .padding(.horizontal, Layout.tilePadH)
             .padding(.vertical, Layout.tilePadV)
-            .glassTile(cornerRadius: Layout.tileRadius)
             .accessibilityElement(children: .combine)
         } else {
             let collapsible = !primary.isEmpty && !others.isEmpty
@@ -544,7 +536,6 @@ private struct AppRow: View {
         .padding(.horizontal, Layout.tilePadH)
         .padding(.vertical, Layout.tilePadV)
         .frame(minHeight: routeError == nil ? Layout.row : Layout.row + Layout.routeError)
-        .glassTile(cornerRadius: Layout.tileRadius, highlighted: focused || hovering)
         .onHover { hovering = $0 }
     }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Mixer volume slider with a near-white filled track, a gray empty track, and a small thumb.
+/// Thin volume slider like the macOS HUD: white fill, quieter empty track, small thumb.
 struct WarmVolumeSlider: View {
     @Binding var value: Float
     var muted = false
@@ -8,8 +8,8 @@ struct WarmVolumeSlider: View {
 
     @State private var dragging = false
 
-    private let thumb: CGFloat = 11
-    private let track: CGFloat = 4
+    private let thumb: CGFloat = 9
+    private let track: CGFloat = 3
 
     var body: some View {
         GeometryReader { geo in
@@ -18,10 +18,10 @@ struct WarmVolumeSlider: View {
             let x = CGFloat(min(max(value, 0), 1)) * travel
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.22))
+                    .fill(Color.white.opacity(0.18))
                     .frame(height: track)
                 Capsule()
-                    .fill(muted ? Color.white.opacity(0.45) : Color.white.opacity(0.92))
+                    .fill(muted ? Color.white.opacity(0.45) : Color.white.opacity(0.96))
                     .frame(width: x + thumb / 2, height: track)
                 Circle()
                     .fill(Color.white)

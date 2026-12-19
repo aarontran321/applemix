@@ -12,11 +12,6 @@ enum GlassMetrics {
     static let shadowMargin: CGFloat = 0
 }
 
-enum GlassTileKind {
-    case header
-    case row
-}
-
 extension View {
     /// A Liquid Glass plate on macOS 26, and a translucent stand-in on earlier systems.
     /// No stroke: the glass draws its own edge highlight, and a drawn rim reads as an outline.
@@ -30,8 +25,9 @@ extension View {
         }
     }
 
-    /// One rounded panel. Clear liquid glass over a behind-window blur, so the
-    /// desktop shows through and the mixer takes color from what is behind it.
+    /// One rounded liquid-glass panel, like the macOS volume HUD. Clear glass
+    /// over a behind-window blur, so the desktop shows through and the mixer
+    /// takes color from what is behind it. No inner cards and no drawn rim.
     func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return self
@@ -52,25 +48,6 @@ extension View {
                 shape.fill(Color(white: 0.28))
             }
             .clipShape(shape)
-    }
-
-    /// Soft inset card inside the panel. Resting lift is only a little clearer
-    /// than a faint wash, so the panel glass and wallpaper still show through.
-    /// Hover and focus use the stronger highlight.
-    func glassTile(cornerRadius: CGFloat, kind: GlassTileKind = .row, highlighted: Bool = false) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.white.opacity(tileOpacity(kind: kind, highlighted: highlighted)))
-        }
-    }
-
-    private func tileOpacity(kind: GlassTileKind, highlighted: Bool) -> Double {
-        switch kind {
-        case .header:
-            return highlighted ? 0.10 : 0.035
-        case .row:
-            return highlighted ? 0.13 : 0.055
-        }
     }
 }
 
@@ -156,12 +133,12 @@ private struct DesktopGlass: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .underWindowBackground
+        view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
         view.isEmphasized = false
         view.wantsLayer = true
-        view.alphaValue = 0.85
+        view.alphaValue = 0.72
         view.layer?.cornerRadius = cornerRadius
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
@@ -169,10 +146,10 @@ private struct DesktopGlass: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = .underWindowBackground
+        view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
-        view.alphaValue = 0.85
+        view.alphaValue = 0.72
         view.layer?.cornerRadius = cornerRadius
     }
 }
