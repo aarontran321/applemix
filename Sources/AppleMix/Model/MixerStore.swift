@@ -54,7 +54,9 @@ final class MixerStore {
     private let monitor = AudioProcessMonitor()
     private let engine = AudioEngine()
     private let output = OutputDevice()
-    private let outputDevices = OutputDevices()
+    /// Device list is only needed while the menu is open. Keeping it alive registers
+    /// a listener per output device for the whole time the menu is closed.
+    private var outputDevices: OutputDevices?
     let bluetooth = BluetoothDevices()
     let media = MediaControls()
     private static let settingsKey = "appSettings"
@@ -98,11 +100,27 @@ final class MixerStore {
             self.errors = self.engine.errors
         }
         output.onChange = { [weak self] in self?.syncOutput() }
-        outputDevices.onChange = { [weak self] in self?.syncDevices() }
-        syncDevices()
+        // Menu starts closed: no device-list walk, no process-list listeners, no login
+        // check. Apps saved below 100% are the only ones watched, so they still get a tap
+        // when they play.
+        monitor.setIdleWatch(keysNeedingTap())
         syncOutput()
         syncApps()
-        refreshLoginStatus()
+    }
+
+    /// True when this mix must keep a tap while the app is playing. 100% on the default
+    /// device does not. EQ stays off the route until the panel is shown.
+    private func needsTap(_ value: AppSettings) -> Bool {
+        let eq = EQFeature.surfaced ? value.eq : EQSettings.off
+        return MixRoute.plan(volume: value.volume, muted: value.muted, boost: value.boost,
+                             deviceUID: value.deviceUID, eq: eq, playing: true) == .engaged
+    }
+
+    private func keysNeedingTap() -> Set<String> {
+        Set(settings.compactMap { key, value in
+            guard !isIgnored(key), needsTap(value) else { return nil }
+            return key
+        })
     }
 
     /// Playing apps, then pinned silent ones. Ignored apps are excluded.
@@ -170,6 +188,25 @@ final class MixerStore {
 
     func isPinned(_ app: AudioApp) -> Bool {
         settings(for: app).pinned
+    }
+
+    /// Called when a drag starts. Builds the route before the level moves, so the drag is a gain
+    /// change. The unavoidable mute-to-first-buffer gap (about 30 ms) lands on the grab.
+    func sliderGrabbed(_ app: AudioApp) {
+        guard !isIgnored(app.id) else { return }
+        let value = settings(for: app)
+        let live = sortedApps.first(where: { $0.id == app.id }) ?? app
+        engine.prepare(key: live.id, processObjectIDs: live.processObjectIDs,
+                       volume: value.volume, muted: value.muted, boost: value.boost,
+                       deviceUID: value.deviceUID, eq: EQFeature.surfaced ? value.eq : .off,
+                       playing: live.isPlaying)
+    }
+
+    /// A grab that ends back at 100% keeps the route only for the idle grace, then releases it.
+    func sliderReleased(_ app: AudioApp) {
+        guard !isIgnored(app.id) else { return }
+        let live = sortedApps.first(where: { $0.id == app.id }) ?? app
+        apply(settings(for: live), to: live)
     }
 
     func setVolume(_ volume: Float, for app: AudioApp) {
@@ -274,12 +311,14 @@ final class MixerStore {
             settings[app.id] = value.shouldPersist ? value : nil
             persistSettings()
         }
+        monitor.setIdleWatch(keysNeedingTap())
         syncApps()
     }
 
     func unignore(_ key: String) {
         ignored[key] = nil
         persistIgnored()
+        monitor.setIdleWatch(keysNeedingTap())
         syncApps()
     }
 
@@ -289,6 +328,7 @@ final class MixerStore {
         settings[app.id] = value.shouldPersist ? value : nil
         apply(value, to: live)
         persistSettings(including: app.id)
+        monitor.setIdleWatch(keysNeedingTap())
     }
 
     private func persistSettings(including key: String? = nil) {
@@ -347,14 +387,23 @@ final class MixerStore {
         }
     }
 
+    private func deviceList() -> OutputDevices {
+        if let outputDevices { return outputDevices }
+        let list = OutputDevices()
+        list.onChange = { [weak self] in self?.syncDevices() }
+        outputDevices = list
+        return list
+    }
+
     private func syncDevices() {
-        outputs = outputDevices.devices
-        defaultUID = outputDevices.defaultUID
+        let list = deviceList()
+        outputs = list.devices
+        defaultUID = list.defaultUID
     }
 
     func setDefaultOutput(_ uid: String) {
         bluetooth.clearErrors()
-        outputDevices.setDefault(uid: uid)
+        deviceList().setDefault(uid: uid)
     }
 
     private func syncOutput() {
@@ -395,6 +444,8 @@ final class MixerStore {
 
     /// Called when the menu opens: picks up a permission granted in System Settings meanwhile.
     func menuOpened() {
+        monitor.setMenuOpen(true)
+        syncDevices()
         bluetooth.setMenuOpen(true)
         bluetooth.refresh()
         media.refresh()
@@ -402,9 +453,13 @@ final class MixerStore {
         if !errors.isEmpty { engine.retryFailed() }
     }
 
-    /// Called when the menu closes: drop connect errors and cancel their timer.
+    /// Menu closed: drop the device list, stop watching apps that are at 100%,
+    /// and drop connect errors.
     func menuClosed() {
         bluetooth.setMenuOpen(false)
+        outputDevices = nil
+        monitor.setIdleWatch(keysNeedingTap())
+        monitor.setMenuOpen(false)
     }
 
     func refreshLoginStatus() {
@@ -430,7 +485,8 @@ final class MixerStore {
     func shutdown() {
         bluetooth.setMenuOpen(false)
         monitor.stop()
-        outputDevices.onChange = nil
+        outputDevices?.onChange = nil
+        outputDevices = nil
         output.onChange = nil
         engine.onChange = nil
         engine.removeAll()

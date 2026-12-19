@@ -5,12 +5,12 @@ it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTa
 
 ## How per-app volume works
 
-An app at 100% that is **not playing** costs nothing. Every app that is *playing* gets a route ("warm route"),
-at unity gain if it is at 100%. This is what makes sliders seamless: moving a slider only changes the gain of a
-running route. Building a route on demand (tap + aggregate + IOProc start) mutes the app for a moment, which the
-user hears as a pause/glitch on the first slider move. A route at 100% for an app that stopped playing is
-released after a 30 s grace (`AudioEngine.idleGrace`), so pausing and resuming doesn't rebuild either.
-Warm routes are only created once the audio-capture permission is granted (no prompt just to pre-warm).
+An app at 100% costs nothing, playing or not: it is not tapped, so it plays straight to its device.
+A route exists only while a mix is applied (volume, mute, boost, a chosen device, or an EQ that is on
+and not flat) and the app is playing, plus a 30 s grace (`AudioEngine.idleGrace`) after it returns to
+100% or pauses, so a quick change back is a gain change rather than a new tap. Building a route mutes
+the app for about 30 ms (the mute applies when the tap is created; the replacement output starts once
+the aggregate is clocking). Grabbing a slider builds the route then, so the drag itself only changes gain.
 
 A route is:
 
@@ -20,7 +20,7 @@ A route is:
    sub-device is the current default output device and whose tap list contains the tap
    (`kAudioAggregateDeviceTapListKey`, `kAudioSubTapDriftCompensationKey = 1`,
    `kAudioAggregateDeviceTapAutoStartKey = 1`).
-3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`) on the aggregate device that copies the tap's
+3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`, on the device thread) that copies the tap's
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
    then `AudioDeviceStart`. If that app's EQ is on and not flat, the same callback runs a 10-band
    peaking EQ on the samples it just wrote.
@@ -40,8 +40,7 @@ callback and swaps that pointer in on the tap's queue, between callbacks. Flat (
 That unused state stays inside the unity rule:
 
 - An app at 100% (unmuted, unboosted, default device) is **not** kept routed just because an EQ
-  exists and is off or flat. Playing apps still get the normal unity warm route; that route's
-  callback does not run the filters.
+  exists and is off or flat. The callback does not run the filters.
 - An EQ that is on and not flat **does** keep a playing app routed at 100%, because otherwise the
   app would play with no processing. Moving a band only swaps coefficients on the route that is
   already running.
@@ -145,8 +144,8 @@ final class AudioProcessMonitor {
 
 ## Lightweight rules
 
-- No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
-- No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
+- No polling timers. With the menu closed, process-list and device-list listeners exist only for apps that are not at 100%. Login status is read when the menu opens.
+- No audio work for an app at 100% (a route left over from a mix is released 30 s after it returns to 100% or pauses).
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 

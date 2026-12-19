@@ -25,7 +25,7 @@ open build/AppleMix.app
 |---|---|
 | `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter, optional 10-band EQ). Realtime code: no allocations/locks in the IO block; EQ coefficients are swapped in between callbacks. |
 | `AppleMixCore/EQ.swift` | Curve, presets, biquad coefficients, and the unity-route rule (off/flat and silent apps stay untapped). |
-| `Audio/AudioEngine.swift` | key → route registry; warm unity routes for playing apps (seamless sliders), released 30 s after playback stops; rebuild on device/rate change; permission gating; watchdog. |
+| `Audio/AudioEngine.swift` | key → route registry. Apps at 100% are not tapped. A route is built when a mix is applied (on slider grab, so the drag is a gain change) and released 30 s after the app returns to 100% or pauses. Rebuild on device/rate change; permission gating; watchdog. |
 | `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime/Phone). |
 | `Audio/OutputDevice(s).swift` | Default output volume/mute; output device list and switching. |
 | `Audio/BluetoothDevices.swift` | Paired-but-disconnected AirPods/headphones; connect from the menu. |
@@ -57,5 +57,5 @@ Gotchas:
 ## Conventions
 
 - No polling timers: everything is driven by Core Audio listeners / NSWorkspace notifications.
-- Keep it light: ~17 MB footprint, 0% CPU idle, no work for apps that aren't playing.
+- Keep it light: ~17 MB footprint, 0% CPU idle, no tap and no process watch for an app left at 100%.
 - Don't commit `build/`, `.build/`.

@@ -1,6 +1,7 @@
 import Accelerate
 import AppleMixCore
 import CoreAudio
+import Darwin
 import Foundation
 
 /// One private tap and its output route. The IO block never captures the owner,
@@ -10,35 +11,51 @@ final class ProcessTap {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
-    private let queue = DispatchQueue(label: "AppleMix.ProcessTap", qos: .userInteractive)
-    private let target = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+    /// Smoothed gain. The callback is the only writer after start.
     private let current = UnsafeMutablePointer<Float>.allocate(capacity: 1)
-    /// Incremented by the IO callback; lets the engine verify the route is actually running.
+    /// Low 32 bits: 1 when the next buffer should ramp from unity. High 32 bits: target gain.
+    private let gainWord = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+    /// Set to 1 by the IO callback. Lets the engine verify the route is actually running.
     private let callbacks = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    /// The IO block runs on `queue`. Coefficient swaps sync to that queue, so the callback
-    /// only ever reads a setup that is not being freed.
+    /// Nonzero while a callback is between its entry and exit. EQ teardown waits for zero.
+    private let inFlight = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
     private let eqOn = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    private let eqSetup = UnsafeMutablePointer<vDSP_biquad_Setup?>.allocate(capacity: 1)
+    /// Opaque `vDSP_biquad_Setup` bits. Zero is nil. Swapped from the main thread.
+    private let eqSetup = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
     private let delayL = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
     private let delayR = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
+    /// Setups the callback might still have loaded when a swap timed out. Freed after the next idle.
+    private var retiredEQ: [vDSP_biquad_Setup] = []
     private var sampleRate: Double = 48_000
+    private let tapDescription: CATapDescription
+    /// Gain to apply once a handoff tap starts muting the app.
+    private var pendingGain: Float?
 
-    init(processes: Set<AudioObjectID>, output: AudioObjectID, gain: Float, eq: EQSettings) throws {
-        target.initialize(to: gain)
-        current.initialize(to: gain)
+    /// With `handoff`, the app keeps playing directly and this route stays silent until
+    /// `completeHandoff()` mutes the app and ramps from unity. Starting muted would leave the app
+    /// silent while the aggregate spins up (100–300 ms).
+    init(processes: Set<AudioObjectID>, output: AudioObjectID, gain: Float, eq: EQSettings,
+         handoff: Bool = false) throws {
+        pendingGain = handoff ? gain : nil
+        let initial: Float = handoff ? 0 : gain
+        current.initialize(to: initial)
+        gainWord.initialize(to: UInt64(initial.bitPattern) << 32)
         callbacks.initialize(to: 0)
+        inFlight.initialize(to: 0)
         eqOn.initialize(to: 0)
-        eqSetup.initialize(to: nil)
+        eqSetup.initialize(to: 0)
         delayL.initialize(repeating: 0, count: EQMath.delayCapacity)
         delayR.initialize(repeating: 0, count: EQMath.delayCapacity)
+        tapDescription = CATapDescription(stereoMixdownOfProcesses: Array(processes))
+        tapDescription.uuid = UUID()
+        tapDescription.isPrivate = true
+        tapDescription.muteBehavior = handoff ? .unmuted : .mutedWhenTapped
         guard output != kAudioObjectUnknown else { throw AudioError("No default audio output") }
         let outputUID = try output.getString(kAudioDevicePropertyDeviceUID)
-
-        let description = CATapDescription(stereoMixdownOfProcesses: Array(processes))
-        description.uuid = UUID()
-        description.isPrivate = true
-        description.muteBehavior = .mutedWhenTapped
-        try checkAudio(AudioHardwareCreateProcessTap(description, &tapID),
+        // `deinit` does not run when `init` throws. Drop a half-built tap so the app is not left muted.
+        var live = false
+        defer { if !live { releaseHardware() } }
+        try checkAudio(AudioHardwareCreateProcessTap(tapDescription, &tapID),
                        "Could not tap audio. Check System Audio Recording permission")
 
         let tapUID = try tapID.getString(kAudioTapPropertyUID)
@@ -51,9 +68,10 @@ final class ProcessTap {
         }
         if format.mSampleRate >= 1 { sampleRate = format.mSampleRate }
 
-        // Tap drift compensation must be off when the tap and the output share a clock: on
-        // Bluetooth both follow the BT clock, and compensating against the ~50 ppm offset makes the
-        // HAL insert/drop samples periodically (audible crackle). Wired/USB outputs keep it on.
+        // Drift compensation resamples the tap onto the device clock. When they already share a
+        // clock (built-in output, or Bluetooth where both follow the radio), that resampler is
+        // pure cost and, on Bluetooth, inserts samples against a false offset (audible crackle).
+        // USB and HDMI keep it: those clocks are independent.
         let configuration: [String: Any] = [
             kAudioAggregateDeviceNameKey: "AppleMix",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -63,12 +81,15 @@ final class ProcessTap {
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
             kAudioAggregateDeviceTapListKey: [[
                 kAudioSubTapUIDKey: tapUID,
-                kAudioSubTapDriftCompensationKey: output.isBluetooth ? 0 : 1
+                kAudioSubTapDriftCompensationKey: output.sharesTapClock ? 0 : 1
             ]],
             kAudioAggregateDeviceTapAutoStartKey: 1
         ]
         try checkAudio(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregateID),
                        "Could not create audio output route")
+
+        // Leave the device buffer alone. 2048 frames is ~43 ms at 48 kHz against ~10 ms at 512,
+        // which is a late start and a longer ramp. The default stays.
 
         // Route to the device's configured stereo pair (1-based; e.g. 3/4 on some interfaces).
         // The aggregate has a single output sub-device, so its channel numbering matches.
@@ -78,9 +99,11 @@ final class ProcessTap {
         let outRight = pair.count == 2 && pair[1] > 0 ? Int(pair[1]) - 1 : 1
         installEQ(eq)
         let block = makeIOBlock(channels: Int(format.mChannelsPerFrame), outLeft: outLeft, outRight: outRight,
-                                current: current, target: target, callbacks: callbacks,
+                                current: current, gainWord: gainWord, callbacks: callbacks, inFlight: inFlight,
                                 eqOn: eqOn, eqSetup: eqSetup, delayL: delayL, delayR: delayR)
-        try checkAudio(AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, queue, block),
+        // A NULL queue invokes the block on the device thread. A queue would dispatch_sync
+        // every buffer: a lock and a second thread, for the same samples.
+        try checkAudio(AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, nil, block),
                        "Could not register audio callback")
         guard let ioProc else { throw AudioError("Missing audio callback") }
         disableHardwareInputs(ioProc)
@@ -89,14 +112,36 @@ final class ProcessTap {
         output.optOutOfDucking()
         aggregateID.optOutOfDucking()
         try checkAudio(AudioDeviceStart(aggregateID, ioProc), "Could not start audio output")
+        live = true
     }
 
     /// True once the device has called the IO block at least once.
-    var isRunning: Bool { queue.sync { callbacks.pointee > 0 } }
+    var isRunning: Bool { atomicLoad(callbacks) != 0 }
+
+    var awaitingHandoff: Bool { pendingGain != nil }
 
     func setGain(_ gain: Float) {
-        // Serialize the write with callbacks without locking or dispatching from the IO block.
-        queue.sync { target.pointee = gain }
+        if pendingGain != nil {
+            pendingGain = gain
+            return
+        }
+        storeTarget(gain, armHandoff: false)
+    }
+
+    /// Mute the app's own output and ramp this route from unity to `gain` on the next buffer.
+    func completeHandoff() {
+        guard let gain = pendingGain else { return }
+        pendingGain = nil
+        tapDescription.muteBehavior = .mutedWhenTapped
+        // The property value is the object pointer, not the instance storage.
+        var raw = Unmanaged.passUnretained(tapDescription).toOpaque()
+        var address = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyDescription,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        AudioObjectSetPropertyData(tapID, &address, 0, nil,
+                                   UInt32(MemoryLayout<UnsafeMutableRawPointer>.size), &raw)
+        // Arm after the mute so this route does not play on top of the app's own output.
+        storeTarget(gain, armHandoff: true)
     }
 
     /// Swap the biquad the IO callback already reads. Building the setup happens here, off the callback.
@@ -106,21 +151,55 @@ final class ProcessTap {
 
     private func installEQ(_ eq: EQSettings) {
         let install = eq.affectsAudio ? EQMath.makeSetup(gains: eq.clampedBands, sampleRate: sampleRate) : nil
-        let enabled = eqOn
-        let setupPointer = eqSetup
-        let left = delayL
-        let right = delayR
-        let retired: vDSP_biquad_Setup? = queue.sync {
-            enabled.pointee = install == nil ? 0 : 1
-            if install == nil {
-                memset(left, 0, EQMath.delayBytes)
-                memset(right, 0, EQMath.delayBytes)
-            }
-            let previous = setupPointer.pointee
-            setupPointer.pointee = install
-            return previous
+        if install == nil { atomicStore(eqOn, 0) }
+        let previous = exchange(eqSetup, setupBits(install))
+        if install != nil {
+            atomicStore(eqOn, 1)
+        } else if waitUntilIdle() {
+            memset(delayL, 0, EQMath.delayBytes)
+            memset(delayR, 0, EQMath.delayBytes)
         }
-        if let retired { vDSP_biquad_DestroySetup(retired) }
+        destroySetup(bits: previous)
+    }
+
+    /// Publish `gain` in the high half of the gain word. `armHandoff` sets the low half so the
+    /// callback ramps once from unity instead of from silence.
+    private func storeTarget(_ gain: Float, armHandoff: Bool) {
+        let high = UInt64(gain.bitPattern) << 32
+        while true {
+            let old = atomicLoad(gainWord)
+            let phase: UInt64 = armHandoff ? 1 : (old & 0xFFFF_FFFF)
+            if atomicCAS(gainWord, old, high | phase) { return }
+        }
+    }
+
+    private func waitUntilIdle() -> Bool {
+        let start = DispatchTime.now().uptimeNanoseconds
+        while atomicLoad(inFlight) != 0 {
+            if DispatchTime.now().uptimeNanoseconds &- start > 200_000_000 { return false }
+            sched_yield()
+        }
+        return true
+    }
+
+    private func destroySetup(bits: UInt64) {
+        guard bits != 0, let setup = setup(from: bits) else {
+            flushRetired()
+            return
+        }
+        if waitUntilIdle() {
+            vDSP_biquad_DestroySetup(setup)
+            flushRetired()
+        } else {
+            retiredEQ.append(setup)
+        }
+    }
+
+    private func flushRetired() {
+        guard waitUntilIdle(), !retiredEQ.isEmpty else { return }
+        let pending = retiredEQ
+        retiredEQ.removeAll()
+        for setup in pending { vDSP_biquad_DestroySetup(setup) }
     }
 
     /// The output device's own input streams (e.g. a USB interface's mic) are part of the aggregate.
@@ -147,6 +226,24 @@ final class ProcessTap {
         AudioObjectSetPropertyData(aggregateID, &address, 0, nil, UInt32(size), raw)
     }
 
+    /// Hardware objects only. Pointers stay with `deinit`, which is the success path.
+    /// A throw after the tap exists would otherwise leave the app muted: a failed `init` does not run `deinit`.
+    private func releaseHardware() {
+        if let ioProc {
+            AudioDeviceStop(aggregateID, ioProc)
+            AudioDeviceDestroyIOProcID(aggregateID, ioProc)
+            self.ioProc = nil
+        }
+        if aggregateID != kAudioObjectUnknown {
+            AudioHardwareDestroyAggregateDevice(aggregateID)
+            aggregateID = kAudioObjectUnknown
+        }
+        if tapID != kAudioObjectUnknown {
+            AudioHardwareDestroyProcessTap(tapID)
+            tapID = kAudioObjectUnknown
+        }
+    }
+
     deinit {
         if let ioProc {
             AudioDeviceStop(aggregateID, ioProc)
@@ -154,10 +251,12 @@ final class ProcessTap {
         }
         if aggregateID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregateID) }
         if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
-        if let setup = eqSetup.pointee { vDSP_biquad_DestroySetup(setup) }
+        if let setup = setup(from: eqSetup.pointee) { vDSP_biquad_DestroySetup(setup) }
+        for setup in retiredEQ { vDSP_biquad_DestroySetup(setup) }
         current.deallocate()
-        target.deallocate()
+        gainWord.deallocate()
         callbacks.deallocate()
+        inFlight.deallocate()
         eqOn.deallocate()
         eqSetup.deallocate()
         delayL.deallocate()
@@ -183,65 +282,154 @@ extension AudioObjectID {
         let transport = (try? getProperty(kAudioDevicePropertyTransportType, default: UInt32(0))) ?? 0
         return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
     }
+
+    /// Process taps are clocked with the host. Built-in outputs use that same clock, and Bluetooth
+    /// outputs share the radio clock with their tap. Anything else (USB, HDMI, aggregate) does not.
+    var sharesTapClock: Bool {
+        let transport = (try? getProperty(kAudioDevicePropertyTransportType, default: UInt32(0))) ?? 0
+        return transport == kAudioDeviceTransportTypeBuiltIn || isBluetooth
+    }
 }
 
 // Construct the callback outside MainActor isolation. Only scalar values and raw pointers
 // cross into the realtime context: no allocation, locks or Objective-C in the IO block.
+// The block is registered with a NULL queue so the HAL calls it directly.
 private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIndex: Int,
                          current: UnsafeMutablePointer<Float>,
-                         target: UnsafeMutablePointer<Float>,
+                         gainWord: UnsafeMutablePointer<UInt64>,
                          callbacks: UnsafeMutablePointer<UInt32>,
+                         inFlight: UnsafeMutablePointer<UInt32>,
                          eqOn: UnsafeMutablePointer<UInt32>,
-                         eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>,
+                         eqSetup: UnsafeMutablePointer<UInt64>,
                          delayL: UnsafeMutablePointer<Float>,
                          delayR: UnsafeMutablePointer<Float>) -> AudioDeviceIOBlock {
     { _, input, _, output, _ in
-        callbacks.pointee &+= 1
-        let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
-        let outputs = UnsafeMutableAudioBufferListPointer(output)
-        let start = current.pointee
-        let end = target.pointee
-        current.pointee = end
+        if callbacks.pointee == 0 { atomicStore(callbacks, 1) }
+        atomicInc(inFlight)
+        render(input: input, output: output, channels: channels, leftIndex: leftIndex, rightIndex: rightIndex,
+               current: current, gainWord: gainWord, eqOn: eqOn, eqSetup: eqSetup, delayL: delayL, delayR: delayR)
+        atomicDec(inFlight)
+    }
+}
 
-        for index in 0..<outputs.count {
-            let buffer = outputs[index]
-            if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
-        }
-        if start == 0 && end == 0 { return }
-
-        // A duplex sub-device may expose inputs before the tap. Use only the trailing
-        // tap channels, and route them to the device's stereo pair.
-        var total = 0
-        for index in 0..<inputs.count where inputs[index].mData != nil { total += Int(inputs[index].mNumberChannels) }
-        let count = min(channels, total)
-        guard count > 0 else { return }
-        let left = Channel(inputs, total - count)
-        let right = count == 1 ? left : Channel(inputs, total - count + 1)
-        // Fall back to the first pair if the preferred channels aren't present in this buffer list.
-        let outLeft = Channel(outputs, leftIndex) ?? Channel(outputs, 0)
-        let outRight = Channel(outputs, rightIndex) ?? Channel(outputs, 1)
-        // Off or flat leaves this nil: the callback copies at unity and does not run the filters.
-        let setup = eqOn.pointee == 0 ? nil : eqSetup.pointee
-        if outputs.count == 1, outputs[0].mNumberChannels == 1, count == 2,
-           let left, let right, let mono = outLeft {
-            let frames = min(left.frames, right.frames, mono.frames)
-            vDSP_vadd(left.data, left.stride, right.data, right.stride, mono.data, mono.stride, vDSP_Length(frames))
-            mono.copy(from: mono, start: start, end: end, scale: 0.5)
-            if let setup { filter(mono, frames: frames, setup: setup, delay: delayL) }
+private func render(input: UnsafePointer<AudioBufferList>,
+                    output: UnsafeMutablePointer<AudioBufferList>,
+                    channels: Int, leftIndex: Int, rightIndex: Int,
+                    current: UnsafeMutablePointer<Float>,
+                    gainWord: UnsafeMutablePointer<UInt64>,
+                    eqOn: UnsafeMutablePointer<UInt32>,
+                    eqSetup: UnsafeMutablePointer<UInt64>,
+                    delayL: UnsafeMutablePointer<Float>,
+                    delayR: UnsafeMutablePointer<Float>) {
+    let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+    let outputs = UnsafeMutableAudioBufferListPointer(output)
+    var start = atomicLoad(current)
+    var end: Float = 0
+    while true {
+        let bits = atomicLoad(gainWord)
+        end = Float(bitPattern: UInt32(truncatingIfNeeded: bits >> 32))
+        if UInt32(truncatingIfNeeded: bits) == 1 {
+            // One buffer ramps from the unity the app was just playing at.
+            if atomicCAS(gainWord, bits, bits & 0xFFFF_FFFF_0000_0000) {
+                start = 1
+                break
+            }
         } else {
-            if let left { outLeft?.copy(from: left, start: start, end: end) }
-            if let right { outRight?.copy(from: right, start: start, end: end) }
-            if let setup {
-                if let destination = outLeft {
-                    let frames = min(left?.frames ?? destination.frames, destination.frames)
-                    filter(destination, frames: frames, setup: setup, delay: delayL)
-                }
-                if let destination = outRight, destination.data != outLeft?.data {
-                    let frames = min(right?.frames ?? destination.frames, destination.frames)
-                    filter(destination, frames: frames, setup: setup, delay: delayR)
-                }
+            start = atomicLoad(current)
+            break
+        }
+    }
+    atomicStore(current, end)
+
+    if start == 0 && end == 0 {
+        zeroAll(outputs)
+        return
+    }
+
+    // A duplex sub-device may expose inputs before the tap. Use only the trailing
+    // tap channels, and route them to the device's stereo pair.
+    var total = 0
+    for index in 0..<inputs.count where inputs[index].mData != nil { total += Int(inputs[index].mNumberChannels) }
+    let count = min(channels, total)
+    guard count > 0 else {
+        zeroAll(outputs)
+        return
+    }
+    let left = Channel(inputs, total - count)
+    let right = count == 1 ? left : Channel(inputs, total - count + 1)
+    // Fall back to the first pair if the preferred channels aren't present in this buffer list.
+    let outLeft = Channel(outputs, leftIndex) ?? Channel(outputs, 0)
+    let outRight = Channel(outputs, rightIndex) ?? Channel(outputs, 1)
+    // Off or flat leaves this nil: the callback copies at unity and does not run the filters.
+    let enabled = atomicLoad(eqOn)
+    let setup = enabled == 0 ? nil : setup(from: atomicLoad(eqSetup))
+    if outputs.count == 1, outputs[0].mNumberChannels == 1, count == 2,
+       let left, let right, let mono = outLeft {
+        let frames = min(left.frames, right.frames, mono.frames)
+        clearUncovered(outputs, primary: mono, primaryFrames: frames, secondary: nil, secondaryFrames: 0)
+        vDSP_vadd(left.data, left.stride, right.data, right.stride, mono.data, mono.stride, vDSP_Length(frames))
+        mono.copy(from: mono, start: start, end: end, scale: 0.5)
+        if let setup { filter(mono, frames: frames, setup: setup, delay: delayL) }
+    } else {
+        clearUncovered(outputs, primary: outLeft, primaryFrames: left?.frames ?? 0,
+                       secondary: outRight, secondaryFrames: right?.frames ?? 0)
+        if let left { outLeft?.copy(from: left, start: start, end: end) }
+        if let right { outRight?.copy(from: right, start: start, end: end) }
+        if let setup {
+            if let destination = outLeft {
+                let frames = min(left?.frames ?? destination.frames, destination.frames)
+                filter(destination, frames: frames, setup: setup, delay: delayL)
+            }
+            if let destination = outRight, destination.data != outLeft?.data {
+                let frames = min(right?.frames ?? destination.frames, destination.frames)
+                filter(destination, frames: frames, setup: setup, delay: delayR)
             }
         }
+    }
+}
+
+/// Zero output buffers the copy will not overwrite completely. A stereo pair that is fully
+/// replaced skips the clear: those samples are identical either way, and the clear was a second
+/// pass over the same memory.
+private func clearUncovered(_ outputs: UnsafeMutableAudioBufferListPointer,
+                            primary: Channel?, primaryFrames: Int,
+                            secondary: Channel?, secondaryFrames: Int) {
+    for index in 0..<outputs.count {
+        let buffer = outputs[index]
+        if canSkipZero(buffer, primary: primary, primaryFrames: primaryFrames,
+                       secondary: secondary, secondaryFrames: secondaryFrames) { continue }
+        zeroBuffer(buffer)
+    }
+}
+
+private func canSkipZero(_ buffer: AudioBuffer, primary: Channel?, primaryFrames: Int,
+                         secondary: Channel?, secondaryFrames: Int) -> Bool {
+    let width = Int(buffer.mNumberChannels)
+    let first = coveredSlot(buffer, primary, sourceFrames: primaryFrames)
+    let second = coveredSlot(buffer, secondary, sourceFrames: secondaryFrames)
+    if width == 1 { return first == 0 || second == 0 }
+    if width == 2 { return (first == 0 || second == 0) && (first == 1 || second == 1) }
+    return false
+}
+
+private func coveredSlot(_ buffer: AudioBuffer, _ channel: Channel?, sourceFrames: Int) -> Int? {
+    let width = Int(buffer.mNumberChannels)
+    guard let channel, width == 1 || width == 2, let data = buffer.mData, sourceFrames > 0 else { return nil }
+    let bufferFrames = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size / width
+    guard bufferFrames > 0, sourceFrames >= bufferFrames,
+          channel.stride == width, channel.frames >= bufferFrames else { return nil }
+    let delta = channel.data - data.assumingMemoryBound(to: Float.self)
+    guard delta >= 0, delta < width else { return nil }
+    return delta
+}
+
+private func zeroAll(_ outputs: UnsafeMutableAudioBufferListPointer) {
+    for index in 0..<outputs.count { zeroBuffer(outputs[index]) }
+}
+
+private func zeroBuffer(_ buffer: AudioBuffer) {
+    if let data = buffer.mData, buffer.mDataByteSize > 0 {
+        memset(data, 0, Int(buffer.mDataByteSize))
     }
 }
 
@@ -249,6 +437,84 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
 private func filter(_ channel: Channel, frames: Int, setup: vDSP_biquad_Setup, delay: UnsafeMutablePointer<Float>) {
     EQMath.process(samples: channel.data, stride: channel.stride, frames: min(frames, channel.frames),
                    setup: setup, delay: delay)
+}
+
+private func setupBits(_ setup: vDSP_biquad_Setup?) -> UInt64 {
+    guard let setup else { return 0 }
+    return UInt64(UInt(bitPattern: UnsafeRawPointer(setup)))
+}
+
+private func setup(from bits: UInt64) -> vDSP_biquad_Setup? {
+    guard bits != 0 else { return nil }
+    return OpaquePointer(bitPattern: UInt(bits))
+}
+
+@inline(__always)
+private func atomicLoad(_ pointer: UnsafeMutablePointer<UInt32>) -> UInt32 {
+    pointer.withMemoryRebound(to: Int32.self, capacity: 1) { raw in
+        UInt32(bitPattern: OSAtomicAdd32Barrier(0, raw))
+    }
+}
+
+@inline(__always)
+private func atomicLoad(_ pointer: UnsafeMutablePointer<Float>) -> Float {
+    pointer.withMemoryRebound(to: Int32.self, capacity: 1) { raw in
+        Float(bitPattern: UInt32(bitPattern: OSAtomicAdd32Barrier(0, raw)))
+    }
+}
+
+@inline(__always)
+private func atomicLoad(_ pointer: UnsafeMutablePointer<UInt64>) -> UInt64 {
+    pointer.withMemoryRebound(to: Int64.self, capacity: 1) { raw in
+        UInt64(bitPattern: OSAtomicAdd64Barrier(0, raw))
+    }
+}
+
+@inline(__always)
+private func atomicStore(_ pointer: UnsafeMutablePointer<UInt32>, _ value: UInt32) {
+    let bits = Int32(bitPattern: value)
+    pointer.withMemoryRebound(to: Int32.self, capacity: 1) { raw in
+        while true {
+            let current = OSAtomicAdd32Barrier(0, raw)
+            if OSAtomicCompareAndSwap32Barrier(current, bits, raw) { return }
+        }
+    }
+}
+
+@inline(__always)
+private func atomicStore(_ pointer: UnsafeMutablePointer<Float>, _ value: Float) {
+    let bits = Int32(bitPattern: value.bitPattern)
+    pointer.withMemoryRebound(to: Int32.self, capacity: 1) { raw in
+        while true {
+            let current = OSAtomicAdd32Barrier(0, raw)
+            if OSAtomicCompareAndSwap32Barrier(current, bits, raw) { return }
+        }
+    }
+}
+
+@inline(__always)
+private func atomicCAS(_ pointer: UnsafeMutablePointer<UInt64>, _ expected: UInt64, _ new: UInt64) -> Bool {
+    pointer.withMemoryRebound(to: Int64.self, capacity: 1) { raw in
+        OSAtomicCompareAndSwap64Barrier(Int64(bitPattern: expected), Int64(bitPattern: new), raw)
+    }
+}
+
+@inline(__always)
+private func exchange(_ pointer: UnsafeMutablePointer<UInt64>, _ new: UInt64) -> UInt64 {
+    while true {
+        let old = atomicLoad(pointer)
+        if atomicCAS(pointer, old, new) { return old }
+    }
+}
+
+@inline(__always)
+private func atomicInc(_ pointer: UnsafeMutablePointer<UInt32>) {
+    _ = pointer.withMemoryRebound(to: Int32.self, capacity: 1) { OSAtomicIncrement32Barrier($0) }
+}
+
+@inline(__always)
+private func atomicDec(_ pointer: UnsafeMutablePointer<UInt32>) {
+    _ = pointer.withMemoryRebound(to: Int32.self, capacity: 1) { OSAtomicDecrement32Barrier($0) }
 }
 
 /// A strided view of a single Float32 channel, independent of how buffers are grouped.
