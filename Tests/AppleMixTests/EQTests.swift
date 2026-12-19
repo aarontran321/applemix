@@ -45,6 +45,17 @@ import Testing
     #expect(!MixRoute.routeStalled.contains("100%"))
 }
 
+@Test func clockingTapThatWritesSilenceCountsAsAStall() {
+    #expect(!MixRoute.tapSilent(started: false, previousCallbacks: 4, currentCallbacks: 5,
+                                previousCopies: 4, currentCopies: 4))
+    #expect(!MixRoute.tapSilent(started: true, previousCallbacks: 4, currentCallbacks: 5,
+                                previousCopies: 4, currentCopies: 5))
+    #expect(!MixRoute.tapSilent(started: true, previousCallbacks: 12, currentCallbacks: 12,
+                                previousCopies: 12, currentCopies: 12))
+    #expect(MixRoute.tapSilent(started: true, previousCallbacks: 12, currentCallbacks: 13,
+                               previousCopies: 12, currentCopies: 12))
+}
+
 @Test func volumeAndDeviceStillEngageWithoutEQ() {
     let off = EQSettings.off
     #expect(MixRoute.plan(volume: 0.5, muted: false, boost: 1, deviceUID: nil, eq: off, playing: false) == .engaged)
