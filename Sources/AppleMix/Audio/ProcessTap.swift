@@ -15,8 +15,13 @@ final class ProcessTap {
     private let current = UnsafeMutablePointer<Float>.allocate(capacity: 1)
     /// Incremented by the IO callback; lets the engine verify the route is actually running.
     private let callbacks = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    /// The IO block runs on `queue`. Coefficient swaps sync to that queue, so the callback
-    /// only ever reads a setup that is not being freed.
+    /// Incremented when the callback copies tap audio, or writes intentional mute silence.
+    private let copied = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    /// Cleared in deinit so a late EQ swap cannot touch freed pointers.
+    private let alive = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    /// The IO block runs on `queue`. Coefficient swaps hop to that queue, so the callback
+    /// only ever reads a setup that is not being freed. The hop is async so a wedged
+    /// callback cannot freeze the main thread.
     private let eqOn = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
     private let eqSetup = UnsafeMutablePointer<vDSP_biquad_Setup?>.allocate(capacity: 1)
     private let delayL = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
@@ -27,6 +32,8 @@ final class ProcessTap {
         target.initialize(to: gain)
         current.initialize(to: gain)
         callbacks.initialize(to: 0)
+        copied.initialize(to: 0)
+        alive.initialize(to: 1)
         eqOn.initialize(to: 0)
         eqSetup.initialize(to: nil)
         delayL.initialize(repeating: 0, count: EQMath.delayCapacity)
@@ -76,9 +83,9 @@ final class ProcessTap {
                                          scope: kAudioObjectPropertyScopeOutput) as [UInt32]) ?? []
         let outLeft = pair.count == 2 && pair[0] > 0 ? Int(pair[0]) - 1 : 0
         let outRight = pair.count == 2 && pair[1] > 0 ? Int(pair[1]) - 1 : 1
-        installEQ(eq)
+        installEQ(eq, beforeStart: true)
         let block = makeIOBlock(channels: Int(format.mChannelsPerFrame), outLeft: outLeft, outRight: outRight,
-                                current: current, target: target, callbacks: callbacks,
+                                current: current, target: target, callbacks: callbacks, copied: copied,
                                 eqOn: eqOn, eqSetup: eqSetup, delayL: delayL, delayR: delayR)
         try checkAudio(AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, queue, block),
                        "Could not register audio callback")
@@ -94,26 +101,35 @@ final class ProcessTap {
     /// IO callback count. Read without the tap queue so a stuck IO thread cannot freeze the checker.
     var callbackCount: UInt32 { callbacks.pointee }
 
+    /// Successful copies, or intentional mute writes. Read off the tap queue like `callbackCount`.
+    var copiedCount: UInt32 { copied.pointee }
+
     /// True once the device has called the IO block at least once.
     var isRunning: Bool { callbackCount > 0 }
 
     func setGain(_ gain: Float) {
-        // Serialize the write with callbacks without locking or dispatching from the IO block.
-        queue.sync { target.pointee = gain }
+        // A single aligned Float store is enough for the callback to see the new gain.
+        // Do not wait on the tap queue: a wedged IO thread would freeze the watchdog and quit.
+        target.pointee = gain
     }
 
     /// Swap the biquad the IO callback already reads. Building the setup happens here, off the callback.
     func setEQ(_ eq: EQSettings) {
-        installEQ(eq)
+        installEQ(eq, beforeStart: false)
     }
 
-    private func installEQ(_ eq: EQSettings) {
+    private func installEQ(_ eq: EQSettings, beforeStart: Bool) {
         let install = eq.affectsAudio ? EQMath.makeSetup(gains: eq.clampedBands, sampleRate: sampleRate) : nil
         let enabled = eqOn
         let setupPointer = eqSetup
         let left = delayL
         let right = delayR
-        let retired: vDSP_biquad_Setup? = queue.sync {
+        let alive = self.alive
+        let swap = {
+            guard alive.pointee == 1 else {
+                if let install { vDSP_biquad_DestroySetup(install) }
+                return
+            }
             enabled.pointee = install == nil ? 0 : 1
             if install == nil {
                 memset(left, 0, EQMath.delayBytes)
@@ -121,9 +137,13 @@ final class ProcessTap {
             }
             let previous = setupPointer.pointee
             setupPointer.pointee = install
-            return previous
+            if let previous { vDSP_biquad_DestroySetup(previous) }
         }
-        if let retired { vDSP_biquad_DestroySetup(retired) }
+        if beforeStart {
+            swap()
+        } else {
+            queue.async { swap() }
+        }
     }
 
     /// The output device's own input streams (e.g. a USB interface's mic) are part of the aggregate.
@@ -151,20 +171,78 @@ final class ProcessTap {
     }
 
     deinit {
-        if let ioProc {
-            AudioDeviceStop(aggregateID, ioProc)
-            AudioDeviceDestroyIOProcID(aggregateID, ioProc)
+        // Unmute first so a stuck IO thread cannot keep the app silent, and so the
+        // watchdog and quit stay on a free main thread.
+        alive.pointee = 0
+        let tap = tapID
+        tapID = kAudioObjectUnknown
+        if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
+
+        let agg = aggregateID
+        let proc = ioProc
+        aggregateID = kAudioObjectUnknown
+        ioProc = nil
+        let setup = eqSetup.pointee
+        eqSetup.pointee = nil
+        let cleanup = TapCleanup(queue: queue, setup: setup, current: current, target: target,
+                                 callbacks: callbacks, copied: copied, alive: alive, eqOn: eqOn,
+                                 eqSetup: eqSetup, delayL: delayL, delayR: delayR)
+        DispatchQueue.global(qos: .userInitiated).async {
+            if let proc {
+                AudioDeviceStop(agg, proc)
+                AudioDeviceDestroyIOProcID(agg, proc)
+            }
+            if agg != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(agg) }
+            cleanup.finish()
         }
-        if aggregateID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregateID) }
-        if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
-        if let setup = eqSetup.pointee { vDSP_biquad_DestroySetup(setup) }
-        current.deallocate()
-        target.deallocate()
-        callbacks.deallocate()
-        eqOn.deallocate()
-        eqSetup.deallocate()
-        delayL.deallocate()
-        delayR.deallocate()
+    }
+}
+
+/// Holds tap buffers until IO has stopped, off the main thread.
+private final class TapCleanup: @unchecked Sendable {
+    let queue: DispatchQueue
+    let setup: vDSP_biquad_Setup?
+    let current: UnsafeMutablePointer<Float>
+    let target: UnsafeMutablePointer<Float>
+    let callbacks: UnsafeMutablePointer<UInt32>
+    let copied: UnsafeMutablePointer<UInt32>
+    let alive: UnsafeMutablePointer<UInt32>
+    let eqOn: UnsafeMutablePointer<UInt32>
+    let eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>
+    let delayL: UnsafeMutablePointer<Float>
+    let delayR: UnsafeMutablePointer<Float>
+
+    init(queue: DispatchQueue, setup: vDSP_biquad_Setup?, current: UnsafeMutablePointer<Float>,
+         target: UnsafeMutablePointer<Float>, callbacks: UnsafeMutablePointer<UInt32>,
+         copied: UnsafeMutablePointer<UInt32>, alive: UnsafeMutablePointer<UInt32>,
+         eqOn: UnsafeMutablePointer<UInt32>, eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>,
+         delayL: UnsafeMutablePointer<Float>, delayR: UnsafeMutablePointer<Float>) {
+        self.queue = queue
+        self.setup = setup
+        self.current = current
+        self.target = target
+        self.callbacks = callbacks
+        self.copied = copied
+        self.alive = alive
+        self.eqOn = eqOn
+        self.eqSetup = eqSetup
+        self.delayL = delayL
+        self.delayR = delayR
+    }
+
+    func finish() {
+        queue.sync {
+            if let setup { vDSP_biquad_DestroySetup(setup) }
+            current.deallocate()
+            target.deallocate()
+            callbacks.deallocate()
+            copied.deallocate()
+            alive.deallocate()
+            eqOn.deallocate()
+            eqSetup.deallocate()
+            delayL.deallocate()
+            delayR.deallocate()
+        }
     }
 }
 
@@ -194,6 +272,7 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
                          current: UnsafeMutablePointer<Float>,
                          target: UnsafeMutablePointer<Float>,
                          callbacks: UnsafeMutablePointer<UInt32>,
+                         copied: UnsafeMutablePointer<UInt32>,
                          eqOn: UnsafeMutablePointer<UInt32>,
                          eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>,
                          delayL: UnsafeMutablePointer<Float>,
@@ -210,7 +289,10 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
             let buffer = outputs[index]
             if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
         }
-        if start == 0 && end == 0 { return }
+        if start == 0 && end == 0 {
+            copied.pointee &+= 1
+            return
+        }
 
         // A duplex sub-device may expose inputs before the tap. Use only the trailing
         // tap channels, and route them to the device's stereo pair.
@@ -225,15 +307,17 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
         let outRight = Channel(outputs, rightIndex) ?? Channel(outputs, 1)
         // Off or flat leaves this nil: the callback copies at unity and does not run the filters.
         let setup = eqOn.pointee == 0 ? nil : eqSetup.pointee
+        var wrote = false
         if outputs.count == 1, outputs[0].mNumberChannels == 1, count == 2,
            let left, let right, let mono = outLeft {
             let frames = min(left.frames, right.frames, mono.frames)
             vDSP_vadd(left.data, left.stride, right.data, right.stride, mono.data, mono.stride, vDSP_Length(frames))
             mono.copy(from: mono, start: start, end: end, scale: 0.5)
             if let setup { filter(mono, frames: frames, setup: setup, delay: delayL) }
+            wrote = true
         } else {
-            if let left { outLeft?.copy(from: left, start: start, end: end) }
-            if let right { outRight?.copy(from: right, start: start, end: end) }
+            if let left { outLeft?.copy(from: left, start: start, end: end); wrote = true }
+            if let right { outRight?.copy(from: right, start: start, end: end); wrote = true }
             if let setup {
                 if let destination = outLeft {
                     let frames = min(left?.frames ?? destination.frames, destination.frames)
@@ -245,6 +329,7 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
                 }
             }
         }
+        if wrote { copied.pointee &+= 1 }
     }
 }
 

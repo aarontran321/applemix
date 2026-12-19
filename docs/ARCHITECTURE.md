@@ -9,8 +9,10 @@ An app at 100% costs nothing: it is not tapped, so it plays straight to the outp
 A route starts when the slider, mute, boost, a chosen device, or a shaping EQ needs one.
 Building a route mutes the app for a moment, which the user hears as a pause on the first slider move.
 A route that is no longer needed is released after a 30 s grace (`AudioEngine.idleGrace`).
-If a running tap stops receiving IO callbacks, the engine drops it so the muted app plays directly
-instead of staying silent.
+A leftover 100% tap is never rebuilt: a process or device change drops it so the app plays directly.
+If a running tap stops receiving IO callbacks, or keeps clocking while writing silence, the engine
+drops it so the muted app plays directly. A failed start or stall stays held across process
+refreshes, device and sample-rate changes, helper churn, and menu-open retry.
 
 A route is:
 
@@ -99,10 +101,12 @@ final class AudioEngine {
     init()
     /// Apply a volume to an app. `volume` is 0...1 linear UI value (engine maps it to a perceptual gain curve).
     /// volume >= 1 && !muted && boost == 1 && deviceUID == nil && !playing → released after idleGrace.
-    /// The same mix while playing → unity-gain warm route, unless `eq` is on and not flat, which keeps the route.
+    /// The same mix while playing at 100% is not given a new tap. A leftover tap is kept only
+    /// while it can stay as-is; a process or device change drops it instead of rebuilding.
     /// Otherwise a chain exists with that gain. Off or flat EQ never changes this decision.
     /// Calling repeatedly with the same processObjectIDs only updates gain and EQ coefficients (no rebuild).
-    /// A different processObjectIDs set rebuilds the tap.
+    /// A different processObjectIDs set rebuilds an engaged tap. A failed or stalled key stays untapped
+    /// until the mix itself changes.
     func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
                boost: Float, deviceUID: String?, eq: EQSettings, playing: Bool)
     /// Tear down the chain for this key, if any.

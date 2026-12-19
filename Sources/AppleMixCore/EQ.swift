@@ -91,6 +91,13 @@ public enum MixRoute: Equatable {
         started && current == previous
     }
 
+    /// Callbacks can keep moving while the tap input is missing and the IO block writes
+    /// silence. That still leaves the app muted.
+    public static func tapSilent(started: Bool, previousCallbacks: UInt32, currentCallbacks: UInt32,
+                                 previousCopies: UInt32, currentCopies: UInt32) -> Bool {
+        started && currentCallbacks != previousCallbacks && currentCopies == previousCopies
+    }
+
     public static func plan(volume: Float, muted: Bool, boost: Float, deviceUID: String?,
                             eq: EQSettings, playing: Bool) -> MixRoute {
         let volumeUnity = !muted && volume >= 1 && boost == 1 && deviceUID == nil
