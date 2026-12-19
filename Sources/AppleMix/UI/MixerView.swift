@@ -559,7 +559,8 @@ private struct AppRow: View {
     }
 
     /// Two lines, like Control Center's sound tiles: name and row actions on top, slider and percent
-    /// below, so the slider keeps the full width. Row actions sit in the trailing cluster of line 1.
+    /// below, so the slider keeps the full width. Transport sits with the name as one capsule.
+    /// Output and the options menu stay on the trailing edge, away from mute and from skip.
     private func row(_ settings: AppSettings) -> some View {
         HStack(spacing: 8) {
             muteButton(muted: settings.muted)
@@ -567,11 +568,12 @@ private struct AppRow: View {
                 HStack(spacing: 4) {
                     titleLine(settings)
                         .opacity(settings.muted ? 0.55 : 1)
-                    Spacer(minLength: 4)
-                    eqButton(settings)
                     if store.media.supports(app) {
                         MediaButtons(app: app, media: store.media, hovering: hovering || focused)
+                            .padding(.leading, 2)
                     }
+                    Spacer(minLength: 10)
+                    eqButton(settings)
                     AppOutputButton(store: store, app: app)
                     AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
                 }
@@ -709,6 +711,7 @@ private struct AppRow: View {
     }
 }
 
+/// Previous / play-pause / next as one capsule, so the three hits read as a single control.
 private struct MediaButtons: View {
     let app: AudioApp
     let media: MediaControls
@@ -717,22 +720,33 @@ private struct MediaButtons: View {
     var body: some View {
         let playing = media.isPlaying(app)
         HStack(spacing: 0) {
-            button("backward.fill", label: "Previous track") { media.send(.previous, to: app) }
-            button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play") {
+            button("backward.fill", label: "Previous track", prominent: false) {
+                media.send(.previous, to: app)
+            }
+            button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", prominent: true) {
                 media.send(.togglePlayPause, to: app)
             }
-            button("forward.fill", label: "Next track") { media.send(.next, to: app) }
+            button("forward.fill", label: "Next track", prominent: false) {
+                media.send(.next, to: app)
+            }
+        }
+        .padding(.horizontal, 3)
+        .background {
+            Capsule(style: .continuous)
+                .fill(.white.opacity(hovering ? 0.16 : 0.11))
         }
         .fixedSize()
-        .layoutPriority(1)
+        .layoutPriority(2)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Playback, \(app.name)")
     }
 
-    private func button(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    private func button(_ symbol: String, label: String, prominent: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(hovering ? .primary : .secondary)
-                .frame(width: 18, height: Layout.line)
+                .font(.system(size: prominent ? 11 : 10, weight: .semibold))
+                .foregroundStyle(hovering || prominent ? .primary : .secondary)
+                .frame(width: prominent ? 22 : 20, height: Layout.line)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
