@@ -26,6 +26,10 @@ final class ProcessTap {
     private let eqSetup = UnsafeMutablePointer<vDSP_biquad_Setup?>.allocate(capacity: 1)
     private let delayL = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
     private let delayR = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
+    /// Pre-gain peak of the tap this route is already playing. Written only while metering is on.
+    private let level = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+    /// 1 while the menu is open and wants this route's peak. The IO block reads it; never a lock.
+    private let metering = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
     private var sampleRate: Double = 48_000
 
     init(processes: Set<AudioObjectID>, output: AudioObjectID, gain: Float, eq: EQSettings) throws {
@@ -38,6 +42,8 @@ final class ProcessTap {
         eqSetup.initialize(to: nil)
         delayL.initialize(repeating: 0, count: EQMath.delayCapacity)
         delayR.initialize(repeating: 0, count: EQMath.delayCapacity)
+        level.initialize(to: 0)
+        metering.initialize(to: 0)
         guard output != kAudioObjectUnknown else { throw AudioError("No default audio output") }
         let outputUID = try output.getString(kAudioDevicePropertyDeviceUID)
 
@@ -86,7 +92,8 @@ final class ProcessTap {
         installEQ(eq, beforeStart: true)
         let block = makeIOBlock(channels: Int(format.mChannelsPerFrame), outLeft: outLeft, outRight: outRight,
                                 current: current, target: target, callbacks: callbacks, copied: copied,
-                                eqOn: eqOn, eqSetup: eqSetup, delayL: delayL, delayR: delayR)
+                                eqOn: eqOn, eqSetup: eqSetup, delayL: delayL, delayR: delayR,
+                                level: level, metering: metering, sampleRate: Float(format.mSampleRate))
         try checkAudio(AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, queue, block),
                        "Could not register audio callback")
         guard let ioProc else { throw AudioError("Missing audio callback") }
@@ -117,6 +124,16 @@ final class ProcessTap {
     func setEQ(_ eq: EQSettings) {
         installEQ(eq, beforeStart: false)
     }
+
+    /// Menu open: the IO block starts publishing `peakLevel`. Menu closed: it skips that work.
+    /// Does not create a tap; the route is already running. Aligned stores, like `setGain`.
+    func setMetering(_ on: Bool) {
+        metering.pointee = on ? 1 : 0
+        if !on { level.pointee = 0 }
+    }
+
+    /// Latest pre-gain peak (linear, fast attack, ~300 ms release). Zero until metering is on.
+    var peakLevel: Float { level.pointee }
 
     private func installEQ(_ eq: EQSettings, beforeStart: Bool) {
         let install = eq.affectsAudio ? EQMath.makeSetup(gains: eq.clampedBands, sampleRate: sampleRate) : nil
@@ -186,7 +203,8 @@ final class ProcessTap {
         eqSetup.pointee = nil
         let cleanup = TapCleanup(queue: queue, setup: setup, current: current, target: target,
                                  callbacks: callbacks, copied: copied, alive: alive, eqOn: eqOn,
-                                 eqSetup: eqSetup, delayL: delayL, delayR: delayR)
+                                 eqSetup: eqSetup, delayL: delayL, delayR: delayR,
+                                 level: level, metering: metering)
         DispatchQueue.global(qos: .userInitiated).async {
             if let proc {
                 AudioDeviceStop(agg, proc)
@@ -211,12 +229,15 @@ private final class TapCleanup: @unchecked Sendable {
     let eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>
     let delayL: UnsafeMutablePointer<Float>
     let delayR: UnsafeMutablePointer<Float>
+    let level: UnsafeMutablePointer<Float>
+    let metering: UnsafeMutablePointer<UInt32>
 
     init(queue: DispatchQueue, setup: vDSP_biquad_Setup?, current: UnsafeMutablePointer<Float>,
          target: UnsafeMutablePointer<Float>, callbacks: UnsafeMutablePointer<UInt32>,
          copied: UnsafeMutablePointer<UInt32>, alive: UnsafeMutablePointer<UInt32>,
          eqOn: UnsafeMutablePointer<UInt32>, eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>,
-         delayL: UnsafeMutablePointer<Float>, delayR: UnsafeMutablePointer<Float>) {
+         delayL: UnsafeMutablePointer<Float>, delayR: UnsafeMutablePointer<Float>,
+         level: UnsafeMutablePointer<Float>, metering: UnsafeMutablePointer<UInt32>) {
         self.queue = queue
         self.setup = setup
         self.current = current
@@ -228,6 +249,8 @@ private final class TapCleanup: @unchecked Sendable {
         self.eqSetup = eqSetup
         self.delayL = delayL
         self.delayR = delayR
+        self.level = level
+        self.metering = metering
     }
 
     func finish() {
@@ -242,6 +265,8 @@ private final class TapCleanup: @unchecked Sendable {
             eqSetup.deallocate()
             delayL.deallocate()
             delayR.deallocate()
+            level.deallocate()
+            metering.deallocate()
         }
     }
 }
@@ -276,7 +301,10 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
                          eqOn: UnsafeMutablePointer<UInt32>,
                          eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>,
                          delayL: UnsafeMutablePointer<Float>,
-                         delayR: UnsafeMutablePointer<Float>) -> AudioDeviceIOBlock {
+                         delayR: UnsafeMutablePointer<Float>,
+                         level: UnsafeMutablePointer<Float>,
+                         metering: UnsafeMutablePointer<UInt32>,
+                         sampleRate: Float) -> AudioDeviceIOBlock {
     { _, input, _, output, _ in
         callbacks.pointee &+= 1
         let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
@@ -289,7 +317,10 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
             let buffer = outputs[index]
             if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
         }
-        if start == 0 && end == 0 {
+        // Muted and nobody is looking: same early return as before. Measuring is extra work,
+        // so it runs only while the menu is open, and only on this route's existing buffers.
+        let measure = metering.pointee != 0
+        if !measure && start == 0 && end == 0 {
             copied.pointee &+= 1
             return
         }
@@ -299,9 +330,14 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
         var total = 0
         for index in 0..<inputs.count where inputs[index].mData != nil { total += Int(inputs[index].mNumberChannels) }
         let count = min(channels, total)
+        let left = count > 0 ? Channel(inputs, total - count) : nil
+        let right = count == 1 ? left : (count > 1 ? Channel(inputs, total - count + 1) : nil)
+        if measure { publishPeak(left, right, sampleRate: sampleRate, level: level) }
+        if start == 0 && end == 0 {
+            copied.pointee &+= 1
+            return
+        }
         guard count > 0 else { return }
-        let left = Channel(inputs, total - count)
-        let right = count == 1 ? left : Channel(inputs, total - count + 1)
         // Fall back to the first pair if the preferred channels aren't present in this buffer list.
         let outLeft = Channel(outputs, leftIndex) ?? Channel(outputs, 0)
         let outRight = Channel(outputs, rightIndex) ?? Channel(outputs, 1)
@@ -331,6 +367,35 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
         }
         if wrote { copied.pointee &+= 1 }
     }
+}
+
+/// Pre-gain peak of the tap channels, instant attack, ~300 ms release. No allocation.
+private func publishPeak(_ left: Channel?, _ right: Channel?, sampleRate: Float,
+                         level: UnsafeMutablePointer<Float>) {
+    var peak: Float = 0
+    var frames = 0
+    if let left, left.frames > 0 {
+        var value: Float = 0
+        vDSP_maxmgv(left.data, left.stride, &value, vDSP_Length(left.frames))
+        peak = value
+        frames = left.frames
+    }
+    if let right, right.frames > 0, right.data != left?.data {
+        var value: Float = 0
+        vDSP_maxmgv(right.data, right.stride, &value, vDSP_Length(right.frames))
+        if value > peak { peak = value }
+        if right.frames > frames { frames = right.frames }
+    }
+    if !peak.isFinite || peak < 0 { peak = 0 }
+    if peak > 4 { peak = 4 }
+    let previous = level.pointee
+    if peak >= previous || frames <= 0 || sampleRate <= 0 {
+        level.pointee = peak
+        return
+    }
+    let keep = max(0 as Float, 1 - (Float(frames) / sampleRate) / 0.3)
+    let decayed = previous * keep
+    level.pointee = decayed.isFinite ? max(peak, decayed) : peak
 }
 
 /// In-place EQ on a channel the callback just wrote. `setup` was swapped in between callbacks.

@@ -153,6 +153,7 @@ final class AudioProcessMonitor {
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications. With the menu closed, process-list and device-list listeners exist only for apps that are not at 100%. Login status is read when the menu opens.
 - No audio work for apps that aren't playing, and none for an app at 100% (a leftover route is released 30 s after playback stops or the mix returns to 100%).
 - Pausing or muting from the mixer holds that row for 30 s of silence, or until the app quits. A one-shot drop is scheduled; there is no repeating timer. Apps that stop on their own are not held.
+- While the menu is open, each routed row reads the pre-gain peak its tap already sees (about 30 times a second). That read never creates a tap, and an app with no route shows no meter.
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 
