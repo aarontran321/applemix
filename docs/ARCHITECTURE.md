@@ -151,6 +151,7 @@ final class AudioProcessMonitor {
 
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications.
 - No audio work for apps that aren't playing (warm routes are released 30 s after playback stops).
+- Pausing or muting from the mixer holds that row for 30 s of silence, or until the app quits. A one-shot drop is scheduled; there is no repeating timer. Apps that stop on their own are not held.
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 

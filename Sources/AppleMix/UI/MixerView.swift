@@ -129,8 +129,9 @@ struct MixerView: View {
         let all = store.rows
         let playing = all.filter { $0.app.isPlaying }
         let pinnedSilent = all.filter { !$0.app.isPlaying && store.isPinned($0.app) }
-        let others = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) }
-        let primary = playing + pinnedSilent
+        let heldSilent = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && store.isHeld($0.app) }
+        let others = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && !store.isHeld($0.app) }
+        let primary = playing + pinnedSilent + heldSilent
 
         if primary.isEmpty && others.isEmpty {
             VStack(spacing: 6) {
@@ -262,9 +263,10 @@ struct MixerView: View {
         let all = store.rows
         let playing = all.filter { $0.app.isPlaying }
         let pinnedSilent = all.filter { !$0.app.isPlaying && store.isPinned($0.app) }
-        let others = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) }
-        let showExtra = showOthers || playing.isEmpty && pinnedSilent.isEmpty
-        for row in playing + pinnedSilent {
+        let heldSilent = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && store.isHeld($0.app) }
+        let others = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && !store.isHeld($0.app) }
+        let showExtra = showOthers || playing.isEmpty && pinnedSilent.isEmpty && heldSilent.isEmpty
+        for row in playing + pinnedSilent + heldSilent {
             order.append(.app(row.app.id))
         }
         if showExtra {
@@ -544,7 +546,7 @@ private struct AppRow: View {
                     titleLine(settings)
                         .opacity(settings.muted ? 0.55 : 1)
                     if store.media.supports(app) {
-                        MediaButtons(app: app, media: store.media, hovering: hovering || focused)
+                        MediaButtons(app: app, store: store, hovering: hovering || focused)
                             .padding(.leading, 2)
                     }
                     Spacer(minLength: 10)
@@ -695,20 +697,20 @@ private struct AppRow: View {
 /// Previous / play-pause / next as one capsule, so the three hits read as a single control.
 private struct MediaButtons: View {
     let app: AudioApp
-    let media: MediaControls
+    let store: MixerStore
     let hovering: Bool
 
     var body: some View {
-        let playing = media.isPlaying(app)
+        let playing = store.media.isPlaying(app)
         HStack(spacing: 0) {
             button("backward.fill", label: "Previous track", prominent: false) {
-                media.send(.previous, to: app)
+                store.media.send(.previous, to: app)
             }
             button(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", prominent: true) {
-                media.send(.togglePlayPause, to: app)
+                store.togglePlayback(app)
             }
             button("forward.fill", label: "Next track", prominent: false) {
-                media.send(.next, to: app)
+                store.media.send(.next, to: app)
             }
         }
         .padding(.horizontal, 3)

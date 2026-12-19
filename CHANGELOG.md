@@ -8,6 +8,7 @@ a minor bump may change how things look or behave.
 
 - The percent beside each slider is a readout. Drag the slider to set volume, or type a number then Return. Clicking the percent does nothing, and a value over 100 is ignored.
 - A failed audio route shows its sentence on the app row and dims the slider.
+- Pausing or muting an app from the mixer keeps its row, with play, so you can resume there. The row leaves after it has been idle for a while, or when the app quits. Apps that stop on their own do not stay. Ignore still hides the app.
 
 ## [0.1.0] — 2026-12-19
 

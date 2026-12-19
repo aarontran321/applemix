@@ -49,6 +49,11 @@ struct MixerRow: Identifiable, Equatable {
     var isPinnedPlaceholder: Bool { app.processObjectIDs.isEmpty && !app.isPlaying }
 }
 
+private struct HeldApp {
+    var name: String
+    var pid: pid_t
+}
+
 @Observable @MainActor
 final class MixerStore {
     private let monitor = AudioProcessMonitor()
@@ -64,8 +69,12 @@ final class MixerStore {
     private var settings: [String: AppSettings] = [:]
     private var ignored: [String: IgnoredAppInfo] = [:]
     private var sortedApps: [AudioApp] = []
+    /// Apps the user paused or muted from the mixer. Session-only, so a relaunch starts clean.
+    private var held: [String: HeldApp] = [:]
     @ObservationIgnored private var recency: [String: Int] = [:]
     @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var holdIdleSince: [String: Date] = [:]
+    @ObservationIgnored private var holdDrops: [String: DispatchWorkItem] = [:]
 
     private(set) var errors: [String: String] = [:]
     private(set) var deviceName = ""
@@ -105,7 +114,8 @@ final class MixerStore {
         refreshLoginStatus()
     }
 
-    /// Playing apps, then pinned silent ones. Ignored apps are excluded.
+    /// Playing apps, then pinned silent ones, then apps paused or muted from the mixer.
+    /// Ignored apps are excluded. Apps that merely stopped on their own are not held.
     var rows: [MixerRow] {
         var result: [MixerRow] = []
         let live = sortedApps.filter { !isIgnored($0.id) }
@@ -128,8 +138,20 @@ final class MixerStore {
             seen.insert(key)
         }
 
+        for key in held.keys.sorted() where !seen.contains(key) && ignored[key] == nil {
+            guard let info = held[key] else { continue }
+            if let app = live.first(where: { $0.id == key }) {
+                result.append(MixerRow(app: app))
+            } else if let placeholder = heldPlaceholder(key: key, info: info) {
+                result.append(MixerRow(app: placeholder))
+            } else {
+                continue
+            }
+            seen.insert(key)
+        }
+
         if !showOnlyPlaying {
-            for app in live where !app.isPlaying && !settings(for: app).pinned {
+            for app in live where !app.isPlaying && !seen.contains(app.id) {
                 result.append(MixerRow(app: app))
             }
         }
@@ -172,6 +194,17 @@ final class MixerStore {
         settings(for: app).pinned
     }
 
+    func isHeld(_ app: AudioApp) -> Bool {
+        held[app.id] != nil
+    }
+
+    /// Play or pause from the mixer. Pausing keeps the row so Play stays reachable.
+    func togglePlayback(_ app: AudioApp) {
+        let pausing = media.isPlaying(app)
+        media.send(.togglePlayPause, to: app)
+        if pausing { hold(app) }
+    }
+
     func setVolume(_ volume: Float, for app: AudioApp) {
         var value = settings(for: app)
         value.volume = min(1, max(0, volume))
@@ -187,18 +220,21 @@ final class MixerStore {
         if step > 0 && value.muted { value.muted = false }
         if step < 0 && !value.muted && next <= 0.001 { value.muted = true }
         update(app, value)
+        if value.muted { hold(app) }
     }
 
     func toggleMute(_ app: AudioApp) {
         var value = settings(for: app)
         value.muted.toggle()
         update(app, value)
+        if value.muted { hold(app) }
     }
 
     func setMute(_ muted: Bool, for app: AudioApp) {
         var value = settings(for: app)
         value.muted = muted
         update(app, value)
+        if muted { hold(app) }
     }
 
     func setBoost(_ boost: Float, for app: AudioApp) {
@@ -266,6 +302,7 @@ final class MixerStore {
         guard !app.id.hasPrefix("pid:") else { return }
         ignored[app.id] = IgnoredAppInfo(key: app.id, name: app.name)
         persistIgnored()
+        dropHold(app.id)
         engine.remove(key: app.id)
         errors[app.id] = nil
         // Keep volume settings so un-ignore restores them; drop pin since it's hidden.
@@ -345,6 +382,7 @@ final class MixerStore {
             if left != right { return left > right }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
+        refreshHolds()
     }
 
     private func syncDevices() {
@@ -403,6 +441,7 @@ final class MixerStore {
         bluetooth.setMenuOpen(true)
         bluetooth.refresh()
         media.refresh()
+        refreshHolds()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }
     }
@@ -439,5 +478,87 @@ final class MixerStore {
         output.onChange = nil
         engine.onChange = nil
         engine.removeAll()
+        holdDrops.values.forEach { $0.cancel() }
+        holdDrops.removeAll()
+    }
+
+    private func hold(_ app: AudioApp) {
+        guard !isIgnored(app.id) else { return }
+        let live = sortedApps.first(where: { $0.id == app.id }) ?? app
+        held[app.id] = HeldApp(name: live.name, pid: live.pid)
+        refreshHolds()
+    }
+
+    private func dropHold(_ key: String) {
+        held[key] = nil
+        holdIdleSince[key] = nil
+        holdDrops[key]?.cancel()
+        holdDrops[key] = nil
+    }
+
+    /// Keep a held row while the app is open and recently active. Drop it after idle or quit.
+    private func refreshHolds() {
+        let live = Dictionary(uniqueKeysWithValues: sortedApps.map { ($0.id, $0) })
+        for key in Array(held.keys) {
+            guard let info = held[key] else { continue }
+            if isIgnored(key) {
+                dropHold(key)
+                continue
+            }
+            let app = live[key]
+            let running = appIsRunning(key: key, pid: app?.pid ?? info.pid)
+            let playing = app?.isPlaying == true
+            if playing {
+                // Resume after a mixer pause: the row is live again, so stop holding it.
+                // Right after Pause, Spotify can still report playing for a couple of seconds.
+                if holdIdleSince[key] != nil {
+                    dropHold(key)
+                    continue
+                }
+                holdDrops[key]?.cancel()
+                holdDrops[key] = nil
+                continue
+            }
+            let idleSince = holdIdleSince[key] ?? Date()
+            holdIdleSince[key] = idleSince
+            let idleFor = Date().timeIntervalSince(idleSince)
+            if HeldMixerRow.shouldDrop(running: running, playing: false, idleFor: idleFor) {
+                dropHold(key)
+                continue
+            }
+            scheduleHoldDrop(key, after: HeldMixerRow.idleTimeout - idleFor)
+        }
+    }
+
+    private func scheduleHoldDrop(_ key: String, after delay: TimeInterval) {
+        holdDrops[key]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.refreshHolds()
+        }
+        holdDrops[key] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay), execute: work)
+    }
+
+    private func heldPlaceholder(key: String, info: HeldApp) -> AudioApp? {
+        guard appIsRunning(key: key, pid: info.pid) else { return nil }
+        let running = runningApplication(key: key, pid: info.pid)
+        let pid = running?.processIdentifier ?? info.pid
+        let name = running?.localizedName ?? info.name
+        return AudioApp(id: key, name: name, pid: pid, processObjectIDs: [], isPlaying: false)
+    }
+
+    private func appIsRunning(key: String, pid: pid_t) -> Bool {
+        if runningApplication(key: key, pid: pid) != nil { return true }
+        if pid > 0, kill(pid, 0) == 0 { return true }
+        return false
+    }
+
+    private func runningApplication(key: String, pid: pid_t) -> NSRunningApplication? {
+        if !key.hasPrefix("pid:"),
+           let app = NSRunningApplication.runningApplications(withBundleIdentifier: key).first {
+            return app
+        }
+        if pid > 0 { return NSRunningApplication(processIdentifier: pid) }
+        return nil
     }
 }

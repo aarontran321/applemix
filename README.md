@@ -68,6 +68,7 @@ The mixer is a glass panel under the menu bar icon. Each app row has the name an
 - **A different output per app.** The output button on the row sends that app to another device, so a call can go to headphones while music plays on the speakers. The output menu at the top of the mixer switches the system output and connects paired AirPods or headphones.
 - **Dropdowns.** Output, the row **⋯** menu, settings, and ignored apps open as glass menus that match the mixer, with grouped rows and a check on the current choice.
 - **Pin and ignore.** Pin an app to keep its row when it's silent. Ignore an app to leave its audio completely alone.
+- **Pause and mute from the mixer.** After you pause or mute an app here, its row stays so you can press play or unmute. The row leaves after it has been idle for a while, or when the app quits. Apps that stop on their own do not stay.
 - **Keyboard.** With the mixer open, ↑ and ↓ pick a row, ← and → change its volume, **M** mutes, and typing a number then Return sets that percent. The percent beside the slider is a readout.
 - **Remembers each app.** Volume, mute, boost and output come back the next time the app plays.
 - **Calls stay loud.** FaceTime and phone calls don't duck or mute apps you've turned down.
@@ -83,7 +84,7 @@ For the details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Apps sound quiet or muted below 100% | The System Audio Recording permission is missing, or was granted to an older build. Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove AppleMix with **−**, add it again with **+** (or lower an app and allow it when asked), then quit and reopen AppleMix. |
 | curl or the zip download fails | 0.1.0 is not on GitHub yet. [Build from source](#build-from-source), or wait until a release appears on the [releases page](https://github.com/aarontran321/applemix/releases). |
 | macOS won't open AppleMix, saying it can't verify the app | This happens with a browser download or Homebrew. Run the `xattr` command in [Get started](#get-started) once, or use **Open Anyway**. |
-| An app isn't in the list | Only apps that are playing sound get a row. Apps that played earlier are under the **Other apps** row; pin one to keep it at the top. If **Show Only Playing Apps** is on in the settings menu (gear icon), turn it off. |
+| An app isn't in the list | Only apps that are playing sound get a row. Apps that played earlier are under the **Other apps** row; pin one to keep it at the top. If **Show Only Playing Apps** is on in the settings menu (gear icon), turn it off. After you pause or mute an app from the mixer, its row stays for a short time so you can resume it. |
 | Playback buttons are missing on a row | They appear on Spotify and Music, and on whichever app macOS currently treats as now playing. Other apps don't get them, because macOS only lets AppleMix drive that now-playing app. |
 | Spotify or Music asks for Automation | Allow it. AppleMix uses that once to send play, pause and skip when those apps aren't the system now-playing app. |
 | I want a different volume for each browser tab | Not possible: macOS gives AppleMix one audio stream per app, so all tabs in a browser share its slider. |
