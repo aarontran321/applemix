@@ -353,6 +353,7 @@ final class MixerStore {
     }
 
     func setDefaultOutput(_ uid: String) {
+        bluetooth.clearErrors()
         outputDevices.setDefault(uid: uid)
     }
 
@@ -394,10 +395,16 @@ final class MixerStore {
 
     /// Called when the menu opens: picks up a permission granted in System Settings meanwhile.
     func menuOpened() {
+        bluetooth.setMenuOpen(true)
         bluetooth.refresh()
         media.refresh()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }
+    }
+
+    /// Called when the menu closes: drop connect errors and cancel their timer.
+    func menuClosed() {
+        bluetooth.setMenuOpen(false)
     }
 
     func refreshLoginStatus() {
@@ -421,6 +428,7 @@ final class MixerStore {
     }
 
     func shutdown() {
+        bluetooth.setMenuOpen(false)
         monitor.stop()
         outputDevices.onChange = nil
         output.onChange = nil

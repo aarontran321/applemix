@@ -62,6 +62,7 @@ struct MixerView: View {
         }
         .onDisappear {
             menuVisible = false
+            store.menuClosed()
             MixerMenuPresenter.shared.dismiss()
         }
         .onChange(of: store.rows.filter(\.app.isPlaying).map(\.id)) {
