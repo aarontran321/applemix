@@ -74,13 +74,17 @@ struct BluetoothStatus: View {
             bluetooth.connecting.contains($0.id) || bluetooth.errors[$0.id] != nil
         }
         ForEach(devices) { device in
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if bluetooth.connecting.contains(device.id) {
                     ProgressView()
                         .controlSize(.mini)
                         .frame(width: Layout.icon)
-                    Text("Connecting to \(device.name)…")
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Connecting to \(device.name)…")
+                            .foregroundStyle(.secondary)
+                        Text("Bluetooth can take several seconds. The mixer stays usable.")
+                            .foregroundStyle(.tertiary)
+                    }
                 } else if let error = bluetooth.errors[device.id] {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -90,7 +94,7 @@ struct BluetoothStatus: View {
                 }
             }
             .font(.caption)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
         }
     }

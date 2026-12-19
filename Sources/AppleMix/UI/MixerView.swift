@@ -838,19 +838,15 @@ private struct MixerFooter: View {
             HStack(spacing: 8) {
                 settingsMenu
                 Spacer(minLength: 0)
-                Button { NSApplication.shared.terminate(nil) } label: {
-                    Image(systemName: "power")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("q", modifiers: .command)
-                .help("Quit AppleMix (⌘Q)")
-                .accessibilityLabel("Quit AppleMix")
             }
             .padding(.horizontal, Layout.inset + 2)
+            .background {
+                Button("Quit Apple Mix") { NSApp.terminate(nil) }
+                    .keyboardShortcut("q", modifiers: .command)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
             if let error = store.loginError {
                 Text(error)
                     .font(.caption)
@@ -894,6 +890,11 @@ private struct MixerFooter: View {
                             store.unignore(info.key)
                         }
                     }
+                }
+            }
+            MixerMenuGroup {
+                MixerMenuRow(title: "Quit Apple Mix…") {
+                    NSApp.terminate(nil)
                 }
             }
         } label: {

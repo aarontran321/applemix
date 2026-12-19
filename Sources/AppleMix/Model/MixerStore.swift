@@ -348,8 +348,13 @@ final class MixerStore {
     }
 
     private func syncDevices() {
-        outputs = outputDevices.devices
-        defaultUID = outputDevices.defaultUID
+        let defaultUID = outputDevices.defaultUID
+        let routed = Set(settings.values.compactMap(\.deviceUID))
+        outputs = outputDevices.devices.filter { device in
+            guard device.isVirtualLoopback else { return true }
+            return device.uid == defaultUID || routed.contains(device.uid)
+        }
+        self.defaultUID = defaultUID
     }
 
     func setDefaultOutput(_ uid: String) {

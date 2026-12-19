@@ -20,6 +20,12 @@ struct AudioOutput: Identifiable, Equatable {
         default: return "hifispeaker"
         }
     }
+
+    /// Virtual loopbacks such as Microsoft Teams Audio. Hidden unless they are in use.
+    var isVirtualLoopback: Bool {
+        transport == kAudioDeviceTransportTypeVirtual
+            || name.localizedCaseInsensitiveContains("Microsoft Teams Audio")
+    }
 }
 
 @MainActor
