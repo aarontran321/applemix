@@ -204,10 +204,12 @@ struct MixerView: View {
 
     private var ignoredCaption: some View {
         MixerMenu(minWidth: 200, alignment: .leading) {
-            MixerMenuSection(title: "Ignored")
-            ForEach(store.ignoredApps) { info in
-                MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
-                    store.unignore(info.key)
+            MixerMenuGroup {
+                MixerMenuSection(title: "Ignored")
+                ForEach(store.ignoredApps) { info in
+                    MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
+                        store.unignore(info.key)
+                    }
                 }
             }
         } label: {
@@ -748,29 +750,35 @@ private struct AppOptionsMenu: View {
 
     var body: some View {
         MixerMenu(minWidth: 168, alignment: .leading) {
-            MixerMenuRow(title: settings.muted ? "Unmute" : "Mute") {
-                store.toggleMute(app)
-            }
-            MixerMenuSection(title: "Boost")
-            ForEach(AppSettings.boostLevels, id: \.self) { level in
-                MixerMenuRow(
-                    title: level == 1 ? "Off" : "\(Int(level))×",
-                    checked: settings.boost == level,
-                    kind: .choice
-                ) {
-                    store.setBoost(level, for: app)
+            MixerMenuGroup {
+                MixerMenuRow(title: settings.muted ? "Unmute" : "Mute") {
+                    store.toggleMute(app)
                 }
             }
-            MixerMenuDivider()
-            MixerMenuRow(title: settings.pinned ? "Unpin" : "Pin") {
-                store.togglePin(app)
+            MixerMenuGroup {
+                MixerMenuSection(title: "Boost")
+                ForEach(AppSettings.boostLevels, id: \.self) { level in
+                    MixerMenuRow(
+                        title: level == 1 ? "Off" : "\(Int(level))×",
+                        checked: settings.boost == level,
+                        kind: .choice
+                    ) {
+                        store.setBoost(level, for: app)
+                    }
+                }
             }
-            MixerMenuRow(title: "Ignore", enabled: !app.id.hasPrefix("pid:")) {
-                store.ignore(app)
+            MixerMenuGroup {
+                MixerMenuRow(title: settings.pinned ? "Unpin" : "Pin") {
+                    store.togglePin(app)
+                }
+                MixerMenuRow(title: "Ignore", enabled: !app.id.hasPrefix("pid:")) {
+                    store.ignore(app)
+                }
             }
-            MixerMenuDivider()
-            MixerMenuRow(title: "Reset to Defaults", enabled: !settings.isDefaultMix) {
-                store.reset(app)
+            MixerMenuGroup {
+                MixerMenuRow(title: "Reset to Defaults", enabled: !settings.isDefaultMix) {
+                    store.reset(app)
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -841,31 +849,35 @@ private struct MixerFooter: View {
     private var settingsMenu: some View {
         let attention = store.loginNeedsApproval || store.loginError != nil
         return MixerMenu(minWidth: 220, alignment: .leading, edge: .below) {
-            MixerMenuRow(title: "Show Only Playing Apps", checked: store.showOnlyPlaying,
-                         kind: .toggle, dismissOnClick: false) {
-                store.showOnlyPlaying.toggle()
-            }
-            MixerMenuRow(title: "Launch at Login", checked: store.launchAtLogin,
-                         kind: .toggle, dismissOnClick: false) {
-                store.setLaunchAtLogin(!store.launchAtLogin)
-            }
-            if store.loginNeedsApproval {
-                MixerMenuRow(title: "Approve in Login Items…") {
-                    SMAppService.openSystemSettingsLoginItems()
+            MixerMenuGroup {
+                MixerMenuRow(title: "Show Only Playing Apps", checked: store.showOnlyPlaying,
+                             kind: .toggle, dismissOnClick: false) {
+                    store.showOnlyPlaying.toggle()
+                }
+                MixerMenuRow(title: "Launch at Login", checked: store.launchAtLogin,
+                             kind: .toggle, dismissOnClick: false) {
+                    store.setLaunchAtLogin(!store.launchAtLogin)
+                }
+                if store.loginNeedsApproval {
+                    MixerMenuRow(title: "Approve in Login Items…") {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
                 }
             }
             if store.permissionNeeded {
-                MixerMenuDivider()
-                MixerMenuRow(title: "Open Privacy Settings…") {
-                    store.openAudioPrivacySettings()
+                MixerMenuGroup {
+                    MixerMenuRow(title: "Open Privacy Settings…") {
+                        store.openAudioPrivacySettings()
+                    }
                 }
             }
             if !store.ignoredApps.isEmpty {
-                MixerMenuDivider()
-                MixerMenuSection(title: "Ignored")
-                ForEach(store.ignoredApps) { info in
-                    MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
-                        store.unignore(info.key)
+                MixerMenuGroup {
+                    MixerMenuSection(title: "Ignored")
+                    ForEach(store.ignoredApps) { info in
+                        MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
+                            store.unignore(info.key)
+                        }
                     }
                 }
             }

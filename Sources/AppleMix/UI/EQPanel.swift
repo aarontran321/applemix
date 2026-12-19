@@ -60,10 +60,12 @@ struct EQPanel: View {
         let current = EQPreset.matching(eq.bands)
         return MixerMenu(minWidth: 188, alignment: .leading) {
             ForEach(EQPreset.Category.allCases) { category in
-                MixerMenuSection(title: category.rawValue)
-                ForEach(EQPreset.presets(for: category)) { preset in
-                    MixerMenuRow(title: preset.name, checked: current == preset, kind: .choice) {
-                        store.applyEQPreset(preset, for: app)
+                MixerMenuGroup {
+                    MixerMenuSection(title: category.rawValue)
+                    ForEach(EQPreset.presets(for: category)) { preset in
+                        MixerMenuRow(title: preset.name, checked: current == preset, kind: .choice) {
+                            store.applyEQPreset(preset, for: app)
+                        }
                     }
                 }
             }

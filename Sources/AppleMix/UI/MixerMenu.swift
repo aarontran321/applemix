@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Shared dropdown for the mixer. Native menu behavior, same glass as the panel, no rim.
+/// Shared dropdown for the mixer. Same glass plate as the panel, grouped rows, no rim.
 struct MixerMenu<Label: View, Content: View>: View {
     var minWidth: CGFloat = 176
     var alignment: MixerMenuAlignment = .trailing
@@ -47,6 +47,19 @@ struct MixerMenu<Label: View, Content: View>: View {
 enum MixerMenuAlignment { case leading, trailing }
 enum MixerMenuEdge { case below, above }
 
+/// One cluster of rows on a faint tile, the same lift the mixer uses inside the panel.
+struct MixerMenuGroup<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .padding(.vertical, 3)
+        .glassTile(cornerRadius: 8)
+    }
+}
+
 /// One row, a section title, or a divider. Rows keep a check column so labels line up.
 struct MixerMenuRow: View {
     enum Kind { case action, choice, toggle }
@@ -78,7 +91,7 @@ struct MixerMenuRow: View {
                         .frame(width: 16)
                 }
                 Text(title)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, weight: checked ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 8)
             }
@@ -86,9 +99,12 @@ struct MixerMenuRow: View {
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background {
-                if hovering && enabled {
+                if checked {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(.white.opacity(0.12))
+                        .fill(.white.opacity(0.14))
+                } else if hovering && enabled {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(.white.opacity(0.08))
                 }
             }
             .contentShape(Rectangle())
@@ -110,7 +126,7 @@ struct MixerMenuSection: View {
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
-            .padding(.top, 6)
+            .padding(.top, 4)
             .padding(.bottom, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -118,11 +134,7 @@ struct MixerMenuSection: View {
 
 struct MixerMenuDivider: View {
     var body: some View {
-        Rectangle()
-            .fill(.white.opacity(0.10))
-            .frame(height: 1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+        Color.clear.frame(height: 6)
     }
 }
 
@@ -131,15 +143,12 @@ private struct MixerMenuPlate<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 6) {
             content()
         }
-        .padding(6)
-        .frame(minWidth: minWidth, alignment: .leading)
-        .glassPlate(cornerRadius: 12)
-        .shadow(color: .black.opacity(0.26), radius: 6, y: 3)
-        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
         .padding(8)
+        .frame(minWidth: minWidth, alignment: .leading)
+        .floatingGlassPanel(cornerRadius: 16)
     }
 }
 
@@ -168,6 +177,27 @@ private struct MixerMenuAnchorReader: NSViewRepresentable {
     }
 }
 
+/// Hosting view that stays transparent so the glass can sample what is behind the panel.
+private final class ClearHostingView<Content: View>: NSHostingView<Content> {
+    override var isOpaque: Bool { false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        clearChrome()
+    }
+
+    func clearChrome() {
+        wantsLayer = true
+        layer?.isOpaque = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+        window?.isOpaque = false
+        window?.backgroundColor = .clear
+        window?.hasShadow = false
+        superview?.wantsLayer = true
+        superview?.layer?.backgroundColor = NSColor.clear.cgColor
+    }
+}
+
 // MARK: - Panel
 
 @MainActor
@@ -191,7 +221,7 @@ final class MixerMenuPresenter {
         self.anchor = anchor
         self.onDismiss = onDismiss
 
-        let hosting = NSHostingView(rootView: content())
+        let hosting = ClearHostingView(rootView: content())
         hosting.frame.size = hosting.fittingSize
         let size = hosting.fittingSize
 
@@ -204,12 +234,14 @@ final class MixerMenuPresenter {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         // isFloatingPanel resets the level, so raise it after that.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         panel.contentView = hosting
+        hosting.clearChrome()
         panel.setFrame(NSRect(origin: origin(for: size, anchor: anchor, alignment: alignment, edge: edge), size: size),
                        display: true)
         panel.orderFrontRegardless()
