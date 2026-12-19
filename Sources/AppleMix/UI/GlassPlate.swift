@@ -23,9 +23,7 @@ extension View {
     @ViewBuilder func glassPlate(cornerRadius: CGFloat, interactive: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26, *) {
-            let glass: Glass = interactive
-                ? .clear.interactive().tint(Color.white.opacity(0.10))
-                : .clear.tint(Color.white.opacity(0.10))
+            let glass: Glass = interactive ? .clear.interactive() : .clear
             self.glassEffect(glass, in: shape)
         } else {
             self.background(.ultraThinMaterial, in: shape)
@@ -56,20 +54,24 @@ extension View {
             .clipShape(shape)
     }
 
-    /// Soft inset card inside the panel. Fill only, no stroke, so the mixer still reads as one shape.
-    func glassTile(cornerRadius: CGFloat, kind: GlassTileKind = .row, highlighted: Bool = false) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.white.opacity(tileOpacity(kind: kind, highlighted: highlighted)))
+    /// Soft inset card inside the panel. Glass, not a flat fill, so the desktop still shows through.
+    @ViewBuilder func glassTile(cornerRadius: CGFloat, kind: GlassTileKind = .row, highlighted: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26, *) {
+            self.glassEffect(.clear.tint(Color.white.opacity(tileOpacity(kind: kind, highlighted: highlighted) * 0.6)), in: shape)
+        } else {
+            background {
+                shape.fill(.white.opacity(tileOpacity(kind: kind, highlighted: highlighted)))
+            }
         }
     }
 
     private func tileOpacity(kind: GlassTileKind, highlighted: Bool) -> Double {
         switch kind {
         case .header:
-            return highlighted ? 0.04 : 0.015
+            return highlighted ? 0.06 : 0.03
         case .row:
-            return highlighted ? 0.14 : 0.10
+            return highlighted ? 0.08 : 0.05
         }
     }
 }
@@ -156,11 +158,12 @@ private struct DesktopGlass: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .hudWindow
+        view.material = .underWindowBackground
         view.blendingMode = .behindWindow
         view.state = .active
         view.isEmphasized = false
         view.wantsLayer = true
+        view.alphaValue = 0.85
         view.layer?.cornerRadius = cornerRadius
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
@@ -168,9 +171,10 @@ private struct DesktopGlass: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = .hudWindow
+        view.material = .underWindowBackground
         view.blendingMode = .behindWindow
         view.state = .active
+        view.alphaValue = 0.85
         view.layer?.cornerRadius = cornerRadius
     }
 }
