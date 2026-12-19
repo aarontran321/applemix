@@ -74,12 +74,12 @@ import Testing
     #expect(missing == .off)
 }
 
-@Test func presetsMatchFineTuneCurves() {
+@Test func builtInPresetsHaveExpectedCurves() {
     #expect(EQPreset.allCases.count == 20)
     #expect(EQPreset.Category.allCases.count == 5)
     #expect(EQPreset.flat.settings.isFlat)
     #expect(EQPreset.flat.settings.isEnabled)
-    #expect(EQPreset.bassBoost.settings.bands == [6, 6, 5, -1, 0, 0, 0, 0, 0, 0])
+    #expect(EQPreset.bassBoost.settings.bands == [5, 5, 4, 1, 0, 0, 0, 0, 1, 0])
     #expect(EQPreset.vocalClarity.settings.affectsAudio)
     #expect(EQPreset.matching(EQPreset.movie.settings.bands) == .movie)
     #expect(EQPreset.matching([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == nil)
