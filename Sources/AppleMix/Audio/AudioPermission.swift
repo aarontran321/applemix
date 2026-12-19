@@ -50,7 +50,10 @@ enum AudioPermission {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+            DispatchQueue.main.async {
+                QuitConfirmation.skip = true
+                NSApp.terminate(nil)
+            }
         }
     }
 }
