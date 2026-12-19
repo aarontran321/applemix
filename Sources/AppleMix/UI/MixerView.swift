@@ -60,7 +60,10 @@ struct MixerView: View {
             resetKeyboard()
             menuVisible = true
         }
-        .onDisappear { menuVisible = false }
+        .onDisappear {
+            menuVisible = false
+            MixerMenuPresenter.shared.dismiss()
+        }
         .onChange(of: store.rows.filter(\.app.isPlaying).map(\.id)) {
             if menuVisible { store.media.refreshAfterPlaybackChange() }
         }
@@ -200,9 +203,12 @@ struct MixerView: View {
     }
 
     private var ignoredCaption: some View {
-        Menu {
+        MixerMenu(minWidth: 200, alignment: .leading) {
+            MixerMenuSection(title: "Ignored")
             ForEach(store.ignoredApps) { info in
-                Button("Stop Ignoring \(info.name)") { store.unignore(info.key) }
+                MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
+                    store.unignore(info.key)
+                }
             }
         } label: {
             HStack(spacing: 4) {
@@ -216,9 +222,6 @@ struct MixerView: View {
             .padding(.horizontal, Layout.inset + 2)
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .help("Ignored apps play at their normal volume")
         .accessibilityLabel("\(store.ignoredApps.count) ignored apps")
     }
@@ -744,24 +747,31 @@ private struct AppOptionsMenu: View {
     let hovering: Bool
 
     var body: some View {
-        Menu {
-            Button(settings.muted ? "Unmute" : "Mute") { store.toggleMute(app) }
-            Section("Boost") {
-                Picker("Boost", selection: Binding(get: { settings.boost }, set: { store.setBoost($0, for: app) })) {
-                    ForEach(AppSettings.boostLevels, id: \.self) { level in
-                        Text(level == 1 ? "Off" : "\(Int(level))×").tag(level)
-                    }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
+        MixerMenu(minWidth: 168, alignment: .leading) {
+            MixerMenuRow(title: settings.muted ? "Unmute" : "Mute") {
+                store.toggleMute(app)
             }
-            Divider()
-            Button(settings.pinned ? "Unpin" : "Pin") { store.togglePin(app) }
-            Button("Ignore") { store.ignore(app) }
-                .disabled(app.id.hasPrefix("pid:"))
-            Divider()
-            Button("Reset to Defaults") { store.reset(app) }
-                .disabled(settings.isDefaultMix)
+            MixerMenuSection(title: "Boost")
+            ForEach(AppSettings.boostLevels, id: \.self) { level in
+                MixerMenuRow(
+                    title: level == 1 ? "Off" : "\(Int(level))×",
+                    checked: settings.boost == level,
+                    kind: .choice
+                ) {
+                    store.setBoost(level, for: app)
+                }
+            }
+            MixerMenuDivider()
+            MixerMenuRow(title: settings.pinned ? "Unpin" : "Pin") {
+                store.togglePin(app)
+            }
+            MixerMenuRow(title: "Ignore", enabled: !app.id.hasPrefix("pid:")) {
+                store.ignore(app)
+            }
+            MixerMenuDivider()
+            MixerMenuRow(title: "Reset to Defaults", enabled: !settings.isDefaultMix) {
+                store.reset(app)
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .bold))
@@ -769,9 +779,6 @@ private struct AppOptionsMenu: View {
                 .frame(width: 18, height: Layout.line)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .help("Boost, pin, ignore, and reset")
         .accessibilityLabel("\(app.name) options")
         .opacity(hovering ? 1 : 0.72)
@@ -833,21 +840,33 @@ private struct MixerFooter: View {
 
     private var settingsMenu: some View {
         let attention = store.loginNeedsApproval || store.loginError != nil
-        return Menu {
-            Toggle("Show Only Playing Apps", isOn: $store.showOnlyPlaying)
-            Toggle("Launch at Login", isOn: Binding(get: { store.launchAtLogin },
-                                                   set: { store.setLaunchAtLogin($0) }))
+        return MixerMenu(minWidth: 220, alignment: .leading, edge: .below) {
+            MixerMenuRow(title: "Show Only Playing Apps", checked: store.showOnlyPlaying,
+                         kind: .toggle, dismissOnClick: false) {
+                store.showOnlyPlaying.toggle()
+            }
+            MixerMenuRow(title: "Launch at Login", checked: store.launchAtLogin,
+                         kind: .toggle, dismissOnClick: false) {
+                store.setLaunchAtLogin(!store.launchAtLogin)
+            }
             if store.loginNeedsApproval {
-                Button("Approve in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                MixerMenuRow(title: "Approve in Login Items…") {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
             }
             if store.permissionNeeded {
-                Divider()
-                Button("Open Privacy Settings…", action: store.openAudioPrivacySettings)
+                MixerMenuDivider()
+                MixerMenuRow(title: "Open Privacy Settings…") {
+                    store.openAudioPrivacySettings()
+                }
             }
             if !store.ignoredApps.isEmpty {
-                Divider()
+                MixerMenuDivider()
+                MixerMenuSection(title: "Ignored")
                 ForEach(store.ignoredApps) { info in
-                    Button("Stop Ignoring \(info.name)") { store.unignore(info.key) }
+                    MixerMenuRow(title: "Stop Ignoring \(info.name)", symbol: "eye") {
+                        store.unignore(info.key)
+                    }
                 }
             }
         } label: {
@@ -862,9 +881,6 @@ private struct MixerFooter: View {
                 .frame(width: Layout.icon, height: 22)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .help("Settings")
         .accessibilityLabel("Settings")
         .accessibilityValue(attention ? "Needs attention" : "")

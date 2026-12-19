@@ -58,19 +58,12 @@ struct EQPanel: View {
 
     private func presetMenu(_ eq: EQSettings) -> some View {
         let current = EQPreset.matching(eq.bands)
-        return Menu {
+        return MixerMenu(minWidth: 188, alignment: .leading) {
             ForEach(EQPreset.Category.allCases) { category in
-                Section(category.rawValue) {
-                    ForEach(EQPreset.presets(for: category)) { preset in
-                        Button {
-                            store.applyEQPreset(preset, for: app)
-                        } label: {
-                            if current == preset {
-                                Label(preset.name, systemImage: "checkmark")
-                            } else {
-                                Text(preset.name)
-                            }
-                        }
+                MixerMenuSection(title: category.rawValue)
+                ForEach(EQPreset.presets(for: category)) { preset in
+                    MixerMenuRow(title: preset.name, checked: current == preset, kind: .choice) {
+                        store.applyEQPreset(preset, for: app)
                     }
                 }
             }
@@ -84,9 +77,6 @@ struct EQPanel: View {
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("EQ preset")
         .accessibilityLabel("EQ preset for \(app.name)")
