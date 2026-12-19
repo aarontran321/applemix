@@ -28,8 +28,8 @@ final class AudioEngine {
     }
 
     /// Routes kept at unity for playing apps, so the first slider move is a gain change, not a
-    /// route build (building mutes the app while a device spins up: an audible pause). FineTune
-    /// does the same by tapping every active app. Idle unity routes are dropped after a grace period.
+    /// route build (building mutes the app while a device spins up: an audible pause).
+    /// Idle unity routes are dropped after a grace period.
     private var idleRemovals: [String: DispatchWorkItem] = [:]
     private static let idleGrace: TimeInterval = 30
 

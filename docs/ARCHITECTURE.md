@@ -30,7 +30,7 @@ Mute uses the same chain with gain 0 (simple, and avoids a second code path).
 
 ### Per-app EQ
 
-Each app has one 10-band graphic EQ (32 Hz–16 kHz, ±12 dB, the same curves as Fine Tune's presets).
+Each app has one 10-band graphic EQ (32 Hz–16 kHz, ±12 dB) with built-in presets.
 It starts **off and flat**. The panel only stores a curve; it does not create a tap by itself.
 
 The IO callback reads a `vDSP_biquad` setup pointer. Changing a band builds the new setup off the
@@ -172,7 +172,7 @@ final class AudioProcessMonitor {
 - **Never list or tap AppleMix itself** (or another AppleMix instance): its output is other apps' re-played audio.
 - **Ducking (why FaceTime below 100% sounded muted).** While a call (or AirPods hearing features) runs,
   `avconferenced` is a *ducker*: coreaudiod scales every other client on the device to 0.178 (-15 dB), and our
-  re-played call audio counts as "other". FineTune has the same problem (its docs say to exclude call apps).
+  re-played call audio counts as "other".
   Fix: the private device property `kAudioDevicePropertyProcessDuckOptOut` = `'nodk'`, **output scope**, UInt32 1
   (found by disassembling `HALS_Device::HasProperty`; it is what systemsoundserverd uses). Set on the output
   device and the aggregate when a route starts. Verify with

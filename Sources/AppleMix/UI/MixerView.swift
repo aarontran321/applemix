@@ -256,77 +256,105 @@ struct MixerView: View {
     }
 
     private func handleKey(_ keyPress: KeyPress) -> KeyPress.Result {
-        if NSApp.keyWindow?.firstResponder is NSTextView { return .ignored }
+        if textFieldIsEditing { return .ignored }
 
         if percentBuffer != nil {
             return handlePercentEntry(keyPress)
         }
 
-        let digit = digitSeed(keyPress)
-        let isM = keyPress.key == KeyEquivalent("m") || keyPress.characters.lowercased() == "m"
-        let recognized: Bool = {
-            switch keyPress.key {
-            case .upArrow, .downArrow, .leftArrow, .rightArrow: return true
-            default: return isM || digit != nil
-            }
-        }()
+        let digit = typedDigit(from: keyPress)
+        let muteKey = isMuteKey(keyPress)
+        let arrow = isArrowKey(keyPress.key)
+        guard keyboardEngaged || arrow || muteKey || digit != nil else { return .ignored }
 
         let order = focusOrder
         var target = focused
-        let woke: Bool
-        if !keyboardEngaged && recognized {
+        let firstPress = !keyboardEngaged
+        if firstPress {
             keyboardEngaged = true
             target = order.first
             focused = target
-            woke = true
-        } else {
-            woke = false
         }
 
-        switch keyPress.key {
-        case .upArrow:
-            if woke { return target == nil ? .ignored : .handled }
-            guard let target, let index = order.firstIndex(of: target), index > 0 else { return .ignored }
-            focused = order[index - 1]
-            return .handled
-        case .downArrow:
-            if woke { return target == nil ? .ignored : .handled }
-            guard let target, let index = order.firstIndex(of: target), index + 1 < order.count else { return .ignored }
-            focused = order[index + 1]
-            return .handled
-        case .leftArrow:
-            return adjustFocusedVolume(direction: -1, shift: keyPress.modifiers.contains(.shift), target: target)
-        case .rightArrow:
-            return adjustFocusedVolume(direction: +1, shift: keyPress.modifiers.contains(.shift), target: target)
-        default:
-            if let digit, keyPress.phase == .down, target != nil {
-                percentBuffer = digit
-                return .handled
-            }
-            return isM ? toggleFocusedMute(target) : .ignored
+        if keyPress.key == .upArrow {
+            if firstPress { return target == nil ? .ignored : .handled }
+            return moveFocus(in: order, from: target, by: -1)
         }
+        if keyPress.key == .downArrow {
+            if firstPress { return target == nil ? .ignored : .handled }
+            return moveFocus(in: order, from: target, by: 1)
+        }
+        if keyPress.key == .leftArrow {
+            return adjustFocusedVolume(direction: -1, shift: keyPress.modifiers.contains(.shift), target: target)
+        }
+        if keyPress.key == .rightArrow {
+            return adjustFocusedVolume(direction: +1, shift: keyPress.modifiers.contains(.shift), target: target)
+        }
+        if let digit, keyPress.phase == .down, target != nil {
+            percentBuffer = digit
+            return .handled
+        }
+        return muteKey ? toggleFocusedMute(target) : .ignored
+    }
+
+    private var textFieldIsEditing: Bool {
+        NSApp.keyWindow?.firstResponder is NSText
+    }
+
+    private func isArrowKey(_ key: KeyEquivalent) -> Bool {
+        key == .upArrow || key == .downArrow || key == .leftArrow || key == .rightArrow
+    }
+
+    private func isMuteKey(_ keyPress: KeyPress) -> Bool {
+        keyPress.key == KeyEquivalent("m") || keyPress.characters.lowercased() == "m"
+    }
+
+    private func moveFocus(in order: [MixerFocus], from target: MixerFocus?, by delta: Int) -> KeyPress.Result {
+        guard let target, let index = order.firstIndex(of: target) else { return .ignored }
+        let next = index + delta
+        guard order.indices.contains(next) else { return .ignored }
+        focused = order[next]
+        return .handled
     }
 
     private func handlePercentEntry(_ keyPress: KeyPress) -> KeyPress.Result {
-        if keyPress.characters == "\u{7f}" || keyPress.key == .delete {
-            let next = String((percentBuffer ?? "").dropLast())
-            percentBuffer = next.isEmpty ? nil : next
+        if isDeleteKey(keyPress) {
+            dropLastPercentDigit()
             return .handled
         }
-        switch keyPress.key {
-        case .return:
+        if keyPress.key == .return {
             commitPercentBuffer()
             return .handled
-        case .escape:
+        }
+        if keyPress.key == .escape {
             percentBuffer = nil
             return .handled
-        default:
-            if let digit = digitSeed(keyPress), keyPress.phase == .down {
-                let current = percentBuffer ?? ""
-                if current.count < 3 { percentBuffer = current + digit }
-            }
-            return .handled
         }
+        if let digit = typedDigit(from: keyPress), keyPress.phase == .down {
+            appendPercentDigit(digit)
+        }
+        return .handled
+    }
+
+    private func isDeleteKey(_ keyPress: KeyPress) -> Bool {
+        if keyPress.key == .delete { return true }
+        let chars = keyPress.characters
+        return chars == "\u{8}" || chars == "\u{7f}"
+    }
+
+    private func dropLastPercentDigit() {
+        guard var buffer = percentBuffer, !buffer.isEmpty else {
+            percentBuffer = nil
+            return
+        }
+        buffer.removeLast()
+        percentBuffer = buffer.isEmpty ? nil : buffer
+    }
+
+    private func appendPercentDigit(_ digit: String) {
+        let current = percentBuffer ?? ""
+        guard current.count < 3 else { return }
+        percentBuffer = current + digit
     }
 
     private func commitPercentBuffer() {
@@ -345,11 +373,13 @@ struct MixerView: View {
         }
     }
 
-    private func digitSeed(_ keyPress: KeyPress) -> String? {
-        guard keyPress.modifiers.intersection([.command, .control, .option]).isEmpty,
-              keyPress.characters.count == 1,
-              let ch = keyPress.characters.first,
-              ("0"..."9").contains(ch) else { return nil }
+    private func typedDigit(from keyPress: KeyPress) -> String? {
+        let mods = keyPress.modifiers
+        if mods.contains(.command) || mods.contains(.control) || mods.contains(.option) {
+            return nil
+        }
+        guard keyPress.characters.count == 1, let ch = keyPress.characters.first else { return nil }
+        guard ch.isASCII, ch.isNumber else { return nil }
         return String(ch)
     }
 
