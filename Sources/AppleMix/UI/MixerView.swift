@@ -595,7 +595,6 @@ private struct AppRow: View {
                 .foregroundStyle(dimmed ? .secondary : .primary)
                 .lineLimit(1)
                 .layoutPriority(1)
-                .help(app.name)
             if settings.pinned {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 8, weight: .bold))
