@@ -1,6 +1,20 @@
 import AppKit
 import SwiftUI
 
+/// Shared metrics so every mixer dropdown uses the same padding, indent, and row height.
+enum MixerMenuLayout {
+    static let platePadding: CGFloat = 6
+    static let inset: CGFloat = 8
+    static let check: CGFloat = 11
+    static let gap: CGFloat = 6
+    static let symbol: CGFloat = 16
+    static let rowHeight: CGFloat = 24
+    static let groupGap: CGFloat = 6
+    static let hoverFill: Double = 0.08
+    /// Labels start after the check column, so titles and rows share one indent.
+    static var labelInset: CGFloat { inset + check + gap }
+}
+
 /// Shared dropdown for the mixer. Same glass plate as the panel, grouped rows, no rim.
 struct MixerMenu<Label: View, Content: View>: View {
     var minWidth: CGFloat = 176
@@ -47,7 +61,7 @@ struct MixerMenu<Label: View, Content: View>: View {
 enum MixerMenuAlignment { case leading, trailing }
 enum MixerMenuEdge { case below, above }
 
-/// One cluster of rows on a faint tile, the same lift the mixer uses inside the panel.
+/// One cluster of rows on the plate. Grouping is spacing, not a second lighter tile.
 struct MixerMenuGroup<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
@@ -55,8 +69,6 @@ struct MixerMenuGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
-        .padding(.vertical, 3)
-        .glassTile(cornerRadius: 8)
     }
 }
 
@@ -80,15 +92,15 @@ struct MixerMenuRow: View {
             action()
             if dismissOnClick { MixerMenuPresenter.shared.dismiss() }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: MixerMenuLayout.gap) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .bold))
                     .opacity(checked ? 1 : 0)
-                    .frame(width: 12)
+                    .frame(width: MixerMenuLayout.check)
                 if let symbol {
                     Image(systemName: symbol)
                         .font(.system(size: 12, weight: .medium))
-                        .frame(width: 16)
+                        .frame(width: MixerMenuLayout.symbol)
                 }
                 Text(title)
                     .font(.system(size: 13, weight: checked ? .semibold : .regular))
@@ -96,15 +108,12 @@ struct MixerMenuRow: View {
                 Spacer(minLength: 8)
             }
             .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-            .padding(.horizontal, 8)
-            .frame(height: 24)
+            .padding(.horizontal, MixerMenuLayout.inset)
+            .frame(height: MixerMenuLayout.rowHeight)
             .background {
-                if checked {
+                if hovering && enabled {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(.white.opacity(0.14))
-                } else if hovering && enabled {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(.white.opacity(0.08))
+                        .fill(.white.opacity(MixerMenuLayout.hoverFill))
                 }
             }
             .contentShape(Rectangle())
@@ -125,8 +134,9 @@ struct MixerMenuSection: View {
         Text(title)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
+            .padding(.leading, MixerMenuLayout.labelInset)
+            .padding(.trailing, MixerMenuLayout.inset)
+            .padding(.top, 6)
             .padding(.bottom, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -143,10 +153,10 @@ private struct MixerMenuPlate<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: MixerMenuLayout.groupGap) {
             content()
         }
-        .padding(8)
+        .padding(MixerMenuLayout.platePadding)
         .frame(minWidth: minWidth, alignment: .leading)
         .floatingGlassPanel(cornerRadius: 16)
     }
