@@ -12,28 +12,31 @@ struct DeviceMenu: View {
         let selected = store.outputs.first { $0.uid == store.defaultUID }
         let name = selected?.name ?? (store.deviceName.isEmpty ? "Output" : store.deviceName)
         MixerMenu(minWidth: 220, alignment: .leading) {
-            MixerMenuSection(title: "Output")
-            ForEach(store.outputs) { output in
-                MixerMenuRow(
-                    title: output.name,
-                    symbol: output.symbol,
-                    checked: output.uid == store.defaultUID,
-                    kind: .choice
-                ) {
-                    store.setDefaultOutput(output.uid)
+            MixerMenuGroup {
+                MixerMenuSection(title: "Output")
+                ForEach(store.outputs) { output in
+                    MixerMenuRow(
+                        title: output.name,
+                        symbol: output.symbol,
+                        checked: output.uid == store.defaultUID,
+                        kind: .choice
+                    ) {
+                        store.setDefaultOutput(output.uid)
+                    }
                 }
             }
             if !devices.isEmpty {
-                MixerMenuDivider()
-                MixerMenuSection(title: "Connect")
-                ForEach(devices) { device in
-                    let connecting = bluetooth.connecting.contains(device.id)
-                    MixerMenuRow(
-                        title: connecting ? "\(device.name) — Connecting…" : device.name,
-                        symbol: "headphones",
-                        enabled: !connecting
-                    ) {
-                        bluetooth.connect(device.id)
+                MixerMenuGroup {
+                    MixerMenuSection(title: "Connect")
+                    ForEach(devices) { device in
+                        let connecting = bluetooth.connecting.contains(device.id)
+                        MixerMenuRow(
+                            title: connecting ? "\(device.name) — Connecting…" : device.name,
+                            symbol: "headphones",
+                            enabled: !connecting
+                        ) {
+                            bluetooth.connect(device.id)
+                        }
                     }
                 }
             }
@@ -104,26 +107,29 @@ struct AppOutputButton: View {
         let selected = store.outputs.first { $0.uid == uid }
         let known = selected != nil
         MixerMenu(minWidth: 220, alignment: .leading) {
-            MixerMenuRow(
-                title: "System Default",
-                symbol: "speaker.wave.2",
-                checked: uid == nil,
-                kind: .choice
-            ) {
-                store.setDevice(nil, for: app)
-            }
-            if uid != nil, !known {
-                MixerMenuRow(title: "Disconnected Output", checked: true, enabled: false, kind: .choice) {}
-            }
-            MixerMenuDivider()
-            ForEach(store.outputs) { output in
+            MixerMenuGroup {
                 MixerMenuRow(
-                    title: output.name,
-                    symbol: output.symbol,
-                    checked: output.uid == uid,
+                    title: "System Default",
+                    symbol: "speaker.wave.2",
+                    checked: uid == nil,
                     kind: .choice
                 ) {
-                    store.setDevice(output.uid, for: app)
+                    store.setDevice(nil, for: app)
+                }
+                if uid != nil, !known {
+                    MixerMenuRow(title: "Disconnected Output", checked: true, enabled: false, kind: .choice) {}
+                }
+            }
+            MixerMenuGroup {
+                ForEach(store.outputs) { output in
+                    MixerMenuRow(
+                        title: output.name,
+                        symbol: output.symbol,
+                        checked: output.uid == uid,
+                        kind: .choice
+                    ) {
+                        store.setDevice(output.uid, for: app)
+                    }
                 }
             }
         } label: {
