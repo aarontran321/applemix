@@ -23,24 +23,30 @@ extension View {
     @ViewBuilder func glassPlate(cornerRadius: CGFloat, interactive: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26, *) {
-            let glass: Glass = interactive ? .regular.interactive() : .regular
+            let glass: Glass = interactive
+                ? .clear.interactive().tint(Color.white.opacity(0.10))
+                : .clear.tint(Color.white.opacity(0.10))
             self.glassEffect(glass, in: shape)
         } else {
-            self.background(.regularMaterial, in: shape)
+            self.background(.ultraThinMaterial, in: shape)
         }
     }
 
-    /// One dark rounded panel. Solid charcoal fill, no glass rim, no drop shadow,
-    /// so the mixer does not pick up a separate gray frame around the plate.
+    /// One rounded panel. Clear liquid glass over a behind-window blur, so the
+    /// desktop shows through and the mixer takes color from what is behind it.
     func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return self
-            .background(Color(white: 0.16), in: shape)
+            .background {
+                DesktopGlass(cornerRadius: cornerRadius)
+            }
+            .glassPlate(cornerRadius: cornerRadius)
             .clipShape(shape)
             .padding(GlassMetrics.shadowMargin)
     }
 
     /// Dropdown plate. Lighter and more opaque than the mixer so the menu reads as its own surface.
+    /// No drop shadow: a SwiftUI shadow on this plate composites as a hard rectangle behind the menu.
     func floatingMenuPanel(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return self
@@ -48,8 +54,6 @@ extension View {
                 shape.fill(Color(white: 0.28))
             }
             .clipShape(shape)
-            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
-            .padding(8)
     }
 
     /// Soft inset card inside the panel. Fill only, no stroke, so the mixer still reads as one shape.
@@ -63,7 +67,7 @@ extension View {
     private func tileOpacity(kind: GlassTileKind, highlighted: Bool) -> Double {
         switch kind {
         case .header:
-            return highlighted ? 0.08 : 0.04
+            return highlighted ? 0.04 : 0.015
         case .row:
             return highlighted ? 0.14 : 0.10
         }
@@ -96,16 +100,79 @@ struct MenuWindowChrome: NSViewRepresentable {
             }
             if let frame = window.contentView?.superview {
                 frame.wantsLayer = true
-                frame.layer?.cornerRadius = 22
-                frame.layer?.cornerCurve = .continuous
-                frame.layer?.masksToBounds = true
+                frame.layer?.cornerRadius = 0
+                frame.layer?.masksToBounds = false
+                frame.layer?.borderWidth = 0
                 frame.layer?.backgroundColor = NSColor.clear.cgColor
             }
+            Self.hideGlassRim(in: window.contentView?.superview ?? content)
+            Self.clipHairline(on: content, cornerRadius: 22)
             anchor.attach(to: window)
         }
     }
 
     func makeCoordinator() -> MenuWindowAnchor { MenuWindowAnchor() }
+
+    /// Liquid Glass draws a light hairline on the plate edge. Hide that rim layer when it is present.
+    private static func hideGlassRim(in view: NSView?) {
+        guard let view else { return }
+        hideGlassRim(in: view.layer)
+        for child in view.subviews { hideGlassRim(in: child) }
+    }
+
+    private static func hideGlassRim(in layer: CALayer?) {
+        guard let layer else { return }
+        let name = String(describing: type(of: layer))
+        if name.localizedCaseInsensitiveContains("vibrantColorMatrix")
+            || (layer.name?.localizedCaseInsensitiveContains("rim") ?? false)
+            || (layer.name?.localizedCaseInsensitiveContains("highlight") ?? false) {
+            layer.isHidden = true
+            layer.opacity = 0
+        }
+        layer.borderWidth = 0
+        layer.sublayers?.forEach { hideGlassRim(in: $0) }
+    }
+
+    /// Glass draws a light hairline on the outer pixel. Mask that edge off so the panel meets the desktop cleanly.
+    private static func clipHairline(on view: NSView, cornerRadius: CGFloat) {
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        let inset: CGFloat = 2
+        let rect = view.bounds.insetBy(dx: inset, dy: inset)
+        let mask = CAShapeLayer()
+        mask.path = CGPath(
+            roundedRect: rect,
+            cornerWidth: max(cornerRadius - inset, 0),
+            cornerHeight: max(cornerRadius - inset, 0),
+            transform: nil
+        )
+        layer.mask = mask
+    }
+}
+
+/// Behind-window blur so the mixer takes color from the desktop under the glass.
+private struct DesktopGlass: NSViewRepresentable {
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.isEmphasized = false
+        view.wantsLayer = true
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.layer?.cornerRadius = cornerRadius
+    }
 }
 
 /// Places the glass like a native status-item menu: its left edge on the icon's left edge, a small

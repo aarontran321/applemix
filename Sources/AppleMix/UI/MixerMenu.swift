@@ -255,6 +255,10 @@ final class MixerMenuPresenter {
         panel.setFrame(NSRect(origin: origin(for: size, anchor: anchor, alignment: alignment, edge: edge), size: size),
                        display: true)
         panel.orderFrontRegardless()
+        hosting.clearChrome()
+        panel.hasShadow = false
+        panel.invalidateShadow()
+        Self.clearRectangularShadow(in: panel.contentView?.superview ?? hosting)
         self.panel = panel
         installMonitors()
     }
@@ -272,10 +276,10 @@ final class MixerMenuPresenter {
     private func origin(for size: NSSize, anchor: NSRect, alignment: MixerMenuAlignment, edge: MixerMenuEdge) -> NSPoint {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var x = alignment == .trailing ? anchor.maxX - size.width + 8 : anchor.minX - 8
+        var x = alignment == .trailing ? anchor.maxX - size.width : anchor.minX
         var y = edge == .below ? anchor.minY - size.height + 4 : anchor.maxY - 4
-        if x + size.width > visible.maxX - 4 { x = anchor.maxX - size.width + 8 }
-        if x < visible.minX + 4 { x = anchor.minX - 8 }
+        if x + size.width > visible.maxX - 4 { x = anchor.maxX - size.width }
+        if x < visible.minX + 4 { x = anchor.minX }
         x = min(max(x, visible.minX + 4), visible.maxX - size.width - 4)
         if y < visible.minY + 4 { y = anchor.maxY - 4 }
         if y + size.height > visible.maxY - 4 { y = anchor.minY - size.height + 4 }
@@ -307,6 +311,22 @@ final class MixerMenuPresenter {
             return event
         }) {
             monitors.append(keys)
+        }
+    }
+
+    /// Borderless panels can still keep a rectangular window shadow on the frame view.
+    private static func clearRectangularShadow(in view: NSView?) {
+        guard let view else { return }
+        view.wantsLayer = true
+        view.layer?.shadowOpacity = 0
+        view.layer?.shadowRadius = 0
+        view.layer?.borderWidth = 0
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        view.shadow = nil
+        for child in view.subviews { clearRectangularShadow(in: child) }
+        view.layer?.sublayers?.forEach { layer in
+            layer.shadowOpacity = 0
+            layer.borderWidth = 0
         }
     }
 }

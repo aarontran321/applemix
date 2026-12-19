@@ -467,9 +467,11 @@ struct VolumeReadout: View {
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(buffer != nil || focused ? .primary : .secondary)
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 2)
         .frame(height: 20)
-        .frame(width: Layout.level - 4, alignment: .trailing)
+        .frame(minWidth: Layout.level, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
+        .lineLimit(1)
         .accessibilityLabel("Volume")
         .accessibilityValue("\(display)%")
     }
@@ -718,7 +720,7 @@ private struct MediaButtons: View {
                 store.media.send(.next, to: app)
             }
         }
-        .padding(.horizontal, 2)
+        .padding(.horizontal, 3)
         .background {
             Capsule(style: .continuous)
                 .fill(.white.opacity(hovering ? 0.16 : 0.11))
@@ -732,9 +734,9 @@ private struct MediaButtons: View {
     private func button(_ symbol: String, label: String, prominent: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: prominent ? 9 : 8, weight: .semibold))
+                .font(.system(size: prominent ? 11 : 10, weight: .semibold))
                 .foregroundStyle(hovering || prominent ? .primary : .secondary)
-                .frame(width: prominent ? 16 : 14, height: Layout.line)
+                .frame(width: prominent ? 18 : 16, height: Layout.line)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -886,15 +888,15 @@ private struct MixerFooter: View {
             }
         } label: {
             Image(systemName: "gearshape.fill")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.primary)
                 .overlay(alignment: .topTrailing) {
                     if attention {
                         Circle().fill(.orange).frame(width: 6, height: 6).offset(x: 2, y: -1)
                     }
                 }
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(.white.opacity(0.16)))
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(.white.opacity(0.14)))
                 .contentShape(Rectangle())
         }
         .help("Settings")
