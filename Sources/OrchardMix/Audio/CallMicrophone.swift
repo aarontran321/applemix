@@ -1,5 +1,5 @@
 import AppKit
-import OrchardMixerCore
+import OrchardMixCore
 import CoreAudio
 import IOKit
 import Observation
@@ -34,7 +34,7 @@ final class CallMicrophone {
     /// While a switch is waiting: the Bluetooth devices still changing profile.
     @ObservationIgnored private var settleListeners: [AudioListener] = []
     @ObservationIgnored private var settleWork: DispatchWorkItem?
-    /// Also covers launch: OrchardMixer may start in the middle of a switch.
+    /// Also covers launch: OrchardMix may start in the middle of a switch.
     @ObservationIgnored private var lastChange = ProcessInfo.processInfo.systemUptime
 
     init() {
@@ -56,7 +56,7 @@ final class CallMicrophone {
         refresh()
     }
 
-    /// Quitting puts the input back, like every other change OrchardMixer makes. The setting itself stays.
+    /// Quitting puts the input back, like every other change OrchardMix makes. The setting itself stays.
     func stop() {
         inputListener = nil
         outputListener = nil

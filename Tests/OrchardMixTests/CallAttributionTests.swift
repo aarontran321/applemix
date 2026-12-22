@@ -1,4 +1,4 @@
-import OrchardMixerCore
+import OrchardMixCore
 import Testing
 
 @Test func phoneKeepsTheCallWhenItIsTheOnlyCallApp() {

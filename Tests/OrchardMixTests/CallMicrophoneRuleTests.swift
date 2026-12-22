@@ -1,4 +1,4 @@
-import OrchardMixerCore
+import OrchardMixCore
 import Testing
 
 private func action(enabled: Bool = true, bluetooth: Bool = false, builtIn: Bool = false,

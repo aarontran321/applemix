@@ -28,7 +28,7 @@ func run(_ tool: String, _ arguments: [String]) throws {
 }
 
 let files = FileManager.default
-let work = files.temporaryDirectory.appendingPathComponent("OrchardMixer-icon-\(UUID().uuidString)")
+let work = files.temporaryDirectory.appendingPathComponent("OrchardMix-icon-\(UUID().uuidString)")
 defer { try? files.removeItem(at: work) }
 
 // AppIcon.icns

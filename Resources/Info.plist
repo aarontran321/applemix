@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>OrchardMixer</string>
+	<string>OrchardMix</string>
 	<key>CFBundleExecutable</key>
-	<string>OrchardMixer</string>
+	<string>OrchardMix</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIconName</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleIdentifier</key>
 	<string>dev.applemix.AppleMix</string>
 	<key>CFBundleName</key>
-	<string>OrchardMixer</string>
+	<string>OrchardMix</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -25,10 +25,10 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>OrchardMixer sends play, pause, and skip to Spotify and Music when you use the buttons in their rows.</string>
+	<string>OrchardMix sends play, pause, and skip to Spotify and Music when you use the buttons in their rows.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>OrchardMixer routes each app's audio through its own volume control so you can set per-app levels. Audio never leaves your Mac.</string>
+	<string>OrchardMix routes each app's audio through its own volume control so you can set per-app levels. Audio never leaves your Mac.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>OrchardMixer lists your paired AirPods and headphones so you can connect them from the menu bar.</string>
+	<string>OrchardMix lists your paired AirPods and headphones so you can connect them from the menu bar.</string>
 </dict>
 </plist>

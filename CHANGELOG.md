@@ -1,15 +1,13 @@
 # Changelog
 
-All notable changes to OrchardMixer (AppleMix up to 0.1.2) are documented here. Versions follow
+All notable changes to OrchardMix (AppleMix up to 0.1.2) are documented here. Versions follow
 [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. Before 1.0.0,
 a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
-## [0.1.3] — 2026-12-22
-
 ### App
-- AppleMix is now called **OrchardMixer**. It is the same app and keeps your settings. The install command removes the old copy; if you install from the zip, delete **AppleMix** from **Applications** yourself.
+- AppleMix is now called **OrchardMix**. It is the same app and keeps your settings. The install command removes the old copy; if you install from the zip, delete **AppleMix** from **Applications** yourself.
 - A real app icon: a flat apple built from volume bars. Before, the app showed a blank one.
 
 ### Mixer

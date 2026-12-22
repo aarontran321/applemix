@@ -50,14 +50,14 @@ jobs:
       # The same checks the release workflow insists on before it publishes.
       - name: Check signature, hardening and architectures
         run: |
-          APP=build/OrchardMixer.app
+          APP=build/OrchardMix.app
           codesign --verify --deep --strict "$APP"
           codesign -dvv "$APP" 2>&1 | grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' \
             || { echo "::error::hardened runtime is off"; exit 1; }
           if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then
             echo "::error::build carries the get-task-allow debugging entitlement"; exit 1
           fi
-          ARCHS="$(lipo -archs "$APP/Contents/MacOS/OrchardMixer")"
+          ARCHS="$(lipo -archs "$APP/Contents/MacOS/OrchardMix")"
           for arch in arm64 x86_64; do
             grep -qw "$arch" <<<"$ARCHS" || { echo "::error::binary is missing $arch (has: $ARCHS)"; exit 1; }
           done
