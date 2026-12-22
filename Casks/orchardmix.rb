@@ -1,5 +1,5 @@
 cask "orchardmix" do
-  version "0.1.4"
+  version "0.1.5"
   # Tools/release.sh updates the version above; nothing records the zip's hash
   # here, because the release workflow builds the zip after the version commit.
   # Each release publishes OrchardMix-<version>.zip.sha256 to check by hand.

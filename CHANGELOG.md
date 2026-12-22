@@ -6,6 +6,8 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+## [0.1.5] — 2026-12-22
+
 ### Updating
 - Updates now keep the audio permission. Releases are signed with a certificate from this version on, so macOS sees each one as the same app. This update needs the old steps one last time: in **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app's volume and allow it again.
 
