@@ -49,6 +49,14 @@ With either of these, macOS blocks the first launch because OrchardMix isn't not
 - **Use the keyboard.** ↑ ↓ pick an app, ← → change its volume, **M** mutes, and a number then Return sets that percent.
 - **Remembers every app's settings.** Quitting OrchardMix puts all volumes back to normal.
 
+## How it works
+
+When you change an app's volume, OrchardMix catches that app's sound on its way to your speakers, makes it quieter or louder, and plays it straight away. Other apps aren't touched. An app at 100% and **1×** on the Mac's normal output is left alone completely.
+
+The slider can only turn an app down from its original volume. **Boost** goes past that by multiplying the sound: **2×** makes the signal twice as strong, **3×** three times and **4×** four times. Your ears don't hear that as twice as loud; **2×** is a clear step up, and **4×** is roughly double.
+
+Your speakers have a maximum level, so OrchardMix softens any peaks that boost would push past it. That's why boost works best on quiet apps: one that is already loud has little room left, and can sound squashed or distorted.
+
 ## Calls on AirPods and Bluetooth headphones
 
 Bluetooth headphones can't play full-quality sound while their microphone is on. When a call uses that microphone, macOS lowers the quality of everything you hear through them, and music you send to another output can suffer too.
@@ -77,6 +85,6 @@ Turn off **Launch at Login** if it's on, choose **Quit OrchardMix…** from the 
 
 ## Build from source
 
-Needs Xcode 15.3 or later. `scripts/build-app.sh --install` builds OrchardMix and opens it. [AGENTS.md](AGENTS.md) explains the code.
+Needs Xcode 15.3 or later. `scripts/build-app.sh --install` builds OrchardMix and opens it. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the code.
 
 [MIT License](LICENSE)

@@ -86,17 +86,17 @@ Per-app granularity is the limit: YouTube in Chrome and Spotify are separate (go
 ```
 Sources/OrchardMixCore/EQ.swift    10-band curve, presets, biquad math, unity rule
 Sources/OrchardMix/
-  App/OrchardMixApp.swift          @main, app delegate, lifecycle               (lead)
+  App/OrchardMixApp.swift          @main, app delegate, lifecycle
   App/MixerPanel.swift           menu bar icon and mixer window
-  Audio/CoreAudioUtils.swift     typed AudioObject property get/set helpers    (Engine worker)
-  Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain + EQ (Engine worker)
-  Audio/AudioEngine.swift        key → ProcessTap registry, device-change rebuild (Engine worker)
-  Audio/OutputDevice.swift       default output device name + system volume    (Engine worker)
+  Audio/CoreAudioUtils.swift     typed AudioObject property get/set helpers
+  Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain + EQ
+  Audio/AudioEngine.swift        key → ProcessTap registry, device-change rebuild
+  Audio/OutputDevice.swift       default output device name + system volume
   Audio/CallMicrophone.swift     keeps Bluetooth headphones out of call quality
-  Audio/AudioPermission.swift    TCC preflight/request for audio capture       (lead)
-  Audio/AudioProcessMonitor.swift discovery + grouping of process objects      (UI worker)
-  Model/MixerStore.swift         observable state, persistence, glue           (UI worker)
-  UI/*.swift                     SwiftUI menu content                           (UI worker)
+  Audio/AudioPermission.swift    TCC preflight/request for audio capture
+  Audio/AudioProcessMonitor.swift discovery + grouping of process objects
+  Model/MixerStore.swift         observable state, persistence, glue
+  UI/*.swift                     SwiftUI menu content
 ```
 
 ### Engine API (Audio/AudioEngine.swift, Audio/OutputDevice.swift)
