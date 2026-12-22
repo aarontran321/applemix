@@ -6,6 +6,10 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+### Performance
+- Less work in the background. When any app starts or stops using audio, checking who it belongs to takes about a third of the time it did, because OrchardMix no longer asks macOS about every running app.
+- Opening the mixer no longer waits for the Launch at Login status.
+
 ## [0.1.4] — 2026-12-22
 
 ### Mixer

@@ -879,7 +879,7 @@ private struct MixerFooter: View {
                 }
                 MixerMenuRow(title: "Launch at Login", symbol: "power", checked: store.launchAtLogin,
                              kind: .toggle, dismissOnClick: false) {
-                    store.setLaunchAtLogin(!store.launchAtLogin)
+                    store.toggleLaunchAtLogin()
                 }
                 if store.callMicrophone.available || store.callMicrophone.enabled {
                     MixerMenuRow(title: "Use Mac Mic with Bluetooth", symbol: "mic", checked: store.callMicrophone.enabled,

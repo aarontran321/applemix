@@ -127,6 +127,8 @@ final class MixerStore {
     private(set) var launchAtLogin = false
     private(set) var loginNeedsApproval = false
     private(set) var loginError: String?
+    /// Counts login status reads, so a slow one can't overwrite a newer one.
+    @ObservationIgnored private var loginRead = 0
     var showOnlyPlaying = UserDefaults.standard.bool(forKey: playingKey) {
         didSet { UserDefaults.standard.set(showOnlyPlaying, forKey: Self.playingKey) }
     }
@@ -608,24 +610,39 @@ final class MixerStore {
         monitor.setMenuOpen(false)
     }
 
-    func refreshLoginStatus() {
-        let status = SMAppService.mainApp.status
+    /// The status comes from another process, so it is read off the main thread: opening the mixer waited on it.
+    private func refreshLoginStatus() {
+        loginRead += 1
+        let read = loginRead
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let status = SMAppService.mainApp.status
+            DispatchQueue.main.async {
+                guard let self, self.loginRead == read else { return }
+                self.showLoginStatus(status)
+            }
+        }
+    }
+
+    private func showLoginStatus(_ status: SMAppService.Status) {
         launchAtLogin = status == .enabled
         loginNeedsApproval = status == .requiresApproval
     }
 
-    func setLaunchAtLogin(_ enabled: Bool) {
+    func toggleLaunchAtLogin() {
         loginError = nil
         do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
+            // The row may not have the status yet just after the mixer opens, so ask.
+            if SMAppService.mainApp.status == .enabled {
                 try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
             }
         } catch {
             loginError = error.localizedDescription
         }
-        refreshLoginStatus()
+        // Read now, not later: a second click must see what the first one did.
+        loginRead += 1
+        showLoginStatus(SMAppService.mainApp.status)
     }
 
     func shutdown() {
