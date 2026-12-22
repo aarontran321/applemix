@@ -14,7 +14,7 @@ public enum CallMicrophoneRule {
 
     /// - Parameters:
     ///   - lidClosed: the built-in microphone is off while the lid is closed.
-    ///   - tookOver: AppleMix switched the input earlier and that Bluetooth microphone is still connected.
+    ///   - tookOver: OrchardMixer switched the input earlier and that Bluetooth microphone is still connected.
     public static func action(enabled: Bool, currentIsBluetooth: Bool, currentIsBuiltIn: Bool,
                               hasBuiltIn: Bool, lidClosed: Bool, tookOver: Bool) -> Action {
         if enabled, !lidClosed {

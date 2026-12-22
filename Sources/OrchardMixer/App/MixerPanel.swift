@@ -37,7 +37,7 @@ final class MixerPanelController: NSObject, NSWindowDelegate {
         // The volume moves far more often than the symbol does.
         guard symbol != shownSymbol else { return }
         shownSymbol = symbol
-        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "AppleMix volume mixer")
+        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "OrchardMixer volume mixer")
     }
 
     @objc private func toggle() {
@@ -55,7 +55,7 @@ final class MixerPanelController: NSObject, NSWindowDelegate {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.level = .popUpMenu
-        panel.title = "AppleMix"
+        panel.title = "OrchardMixer"
         panel.onCancel = { [weak self] in self?.close() }
 
         // The mixer reports its own size and stays pinned to the top while the window catches up.

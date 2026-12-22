@@ -1,4 +1,4 @@
-# AppleMix — agent guide
+# OrchardMixer — agent guide
 
 Menu bar per-app volume mixer for macOS 14.4+ (Swift, SwiftUI in an AppKit menu bar panel, Core Audio process taps).
 Read `docs/ARCHITECTURE.md` first, especially **Hard-won details**: each item there cost real debugging time.
@@ -7,9 +7,9 @@ Read `docs/ARCHITECTURE.md` first, especially **Hard-won details**: each item th
 
 ```sh
 swift build                      # quick compile check
-scripts/build-app.sh             # universal release → build/AppleMix.app, signed (see below)
+scripts/build-app.sh             # universal release → build/OrchardMixer.app, signed (see below)
 scripts/build-app.sh --install   # copy to /Applications and launch
-open build/AppleMix.app
+open build/OrchardMixer.app
 ```
 
 - Always test through the signed `.app` (via `open`), never the raw binary: macOS attributes the
@@ -25,23 +25,31 @@ open build/AppleMix.app
 - Signing and notarization secrets: `docs/RELEASING.md`.
 - The version lives only in `Resources/Info.plist`. Note each change under `## [Unreleased]` in `CHANGELOG.md`.
 - `Tools/release.sh [patch|minor|major|X.Y.Z]` on a clean, current `main`: tests, bumps Info.plist and
-  `Casks/applemix.rb`, dates the changelog, commits `chore: release X.Y.Z`, tags `vX.Y.Z`, pushes.
+  `Casks/orchardmixer.rb`, dates the changelog, commits `chore: release X.Y.Z`, tags `vX.Y.Z`, pushes.
   It builds and publishes nothing locally.
 - The tag runs `.github/workflows/release.yml`: build, sign (certificate secrets, else ad hoc with a
   warning in the notes), optional notarization, checks, then `gh release create` with
-  `AppleMix-X.Y.Z.zip`, its `.sha256` and `AppleMix.zip` (what `install.sh` downloads).
+  `OrchardMixer-X.Y.Z.zip`, its `.sha256` and `OrchardMixer.zip` (what `install.sh` downloads).
 - `.github/workflows/ci.yml` runs tests and an ad-hoc hardened universal build on every push and PR.
+
+## Name
+
+OrchardMixer was AppleMix up to 0.1.2. The bundle ID is still `dev.applemix.AppleMix` on purpose: macOS ties
+settings, the audio permission and the login item to it. `install.sh`, `build-app.sh --install` and
+`cask_renames.json` move people off the old app.
+
+The logo is `assets/icon.svg`. After editing it, run `swift scripts/make-icon.swift` (needs Xcode 26).
 
 ## Layout
 
 | Path | Role |
 |---|---|
 | `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter, optional 10-band EQ). Realtime code: no allocations/locks in the IO block; EQ coefficients are swapped in between callbacks. |
-| `AppleMixCore/EQ.swift` | Curve, presets, biquad coefficients, and the unity-route rule (off/flat and silent apps stay untapped). |
+| `OrchardMixerCore/EQ.swift` | Curve, presets, biquad coefficients, and the unity-route rule (off/flat and silent apps stay untapped). |
 | `Audio/AudioEngine.swift` | key → route registry; apps at 100% stay untapped; leftover 100% taps are never rebuilt; failed starts and stalled taps stay held, unless the device change that broke them just finished; a slider grab builds the route so the drag is a gain change; rebuild on device/rate change; permission gating; stall watchdog. |
 | `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime and Phone, each with its own row). |
 | `Audio/OutputDevice(s).swift` | Default output volume/mute; output device list and switching. |
-| `Audio/CallMicrophone.swift` | Optional: default input → the Mac's microphone, so Bluetooth headphones stay out of call quality. Rule in `AppleMixCore/CallMicrophoneRule.swift`. |
+| `Audio/CallMicrophone.swift` | Optional: default input → the Mac's microphone, so Bluetooth headphones stay out of call quality. Rule in `OrchardMixerCore/CallMicrophoneRule.swift`. |
 | `Audio/BluetoothDevices.swift` | Paired-but-disconnected AirPods/headphones; connect from the menu. |
 | `Audio/AudioPermission.swift` | TCC preflight/request (SPI via dlsym); relaunch once after grant. |
 | `Audio/CoreAudioUtils.swift` | Property helpers + `AudioListener` (C-proc listener: block listeners can't be reliably removed). |
@@ -60,13 +68,13 @@ Method used to verify every release so far (temporary code, reverted after):
 2. A probe file in the app, enabled by env var, creates its own `AudioEngine`, calls `apply(...)` on the
    CLI's process object for a list of `volume:boost:deviceUID` steps, and logs peak in/out from a global
    peak buffer written at the end of the IO block. Launch with
-   `open -n --env APPLEMIX_PROBE_PID=<pid> ... build/AppleMix.app`.
+   `open -n --env ORCHARDMIXER_PROBE_PID=<pid> ... build/OrchardMixer.app`.
 3. Expect `out = in × volume² × boost`, capped below 1.0 by the limiter. Measure each step alone: a gain
    ramp or a still-running previous route inflates the next reading.
 Mute system output (`osascript -e 'set volume output muted true'`) for loud tests; taps capture pre-volume.
 Gotchas:
 - A process tap **cannot observe** audio another process re-plays from a tap (it reads ~-30 dB). Don't
-  "verify" AppleMix by tapping AppleMix.
+  "verify" OrchardMixer by tapping OrchardMixer.
 - A probe instance also starts the normal store, which re-applies the user's saved settings; isolate it
   or your measurements will include other apps' audio.
 - Each new signature may trigger a permission prompt on the user's screen.

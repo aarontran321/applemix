@@ -1,5 +1,5 @@
 import Accelerate
-import AppleMixCore
+import OrchardMixerCore
 import CoreAudio
 import Foundation
 import os
@@ -17,7 +17,7 @@ final class ProcessTap: @unchecked Sendable {
     }
 
     private let chain = OSAllocatedUnfairLock(uncheckedState: Chain())
-    private let queue = DispatchQueue(label: "AppleMix.ProcessTap", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "OrchardMixer.ProcessTap", qos: .userInteractive)
     private let buffers: TapBuffers
     /// Written by `start`, read by `setEQ` after the start has finished.
     private var sampleRate: Double = 48_000
@@ -77,7 +77,7 @@ final class ProcessTap: @unchecked Sendable {
         // including an app sent to Bluetooth while the default output is another device: those are
         // two clocks, and in a call often two sample rates.
         let configuration: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "AppleMix",
+            kAudioAggregateDeviceNameKey: "OrchardMixer",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: 1,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
