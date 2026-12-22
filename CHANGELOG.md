@@ -6,6 +6,8 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+## [0.1.3] — 2026-12-22
+
 ### App
 - AppleMix is now called **OrchardMix**. It is the same app and keeps your settings. The install command removes the old copy; if you install from the zip, delete **AppleMix** from **Applications** yourself.
 - A real app icon: a flat apple built from volume bars. Before, the app showed a blank one.
