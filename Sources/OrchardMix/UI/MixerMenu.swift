@@ -117,7 +117,7 @@ struct MixerMenuRow: View {
             .frame(height: MixerMenuLayout.rowHeight)
             .background {
                 if hovering && enabled {
-                    Gloss(shape: RoundedRectangle(cornerRadius: Radius.menuRow, style: .continuous), fill: Ink.chipHover)
+                    Gloss(shape: RoundedRectangle(cornerRadius: Radius.menuRow, style: .continuous), fill: Ink.menuRowHover)
                 }
             }
             .contentShape(Rectangle())

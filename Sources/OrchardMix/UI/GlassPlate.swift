@@ -45,30 +45,36 @@ extension View {
             }
     }
 
-    /// Round icon button on an app row, with a highlight on hover.
+    /// Icon button on an app row. The click area is larger than the icon.
     func rowButton(hovering: Bool) -> some View {
         font(Fonts.rowButton)
             .legibleOnGlass()
+            .hoverLift(hovering)
             .frame(width: Layout.rowButton, height: Layout.rowButton)
-            .background { Gloss(shape: Circle(), fill: Ink.chipHover).opacity(hovering ? 1 : 0) }
-            .contentShape(Circle())
+            .contentShape(Rectangle())
             .frame(height: Layout.line)
     }
 
-    /// Hover capsule around an inline control. It reaches the same distance past both ends and takes
-    /// no layout space, so the label stays on the grid.
-    func hoverChip(_ visible: Bool) -> some View {
-        background {
-            Gloss(shape: Capsule(), fill: Ink.chipHover)
-                .opacity(visible ? 1 : 0)
-                .frame(height: Layout.chipHeight)
-                .padding(.horizontal, -Layout.chipOutset)
-        }
+    /// Hover feedback for a control on the panel: the control itself grows a little, and the caller
+    /// brightens its tint. No shape appears behind it: circles and capsules there looked out of place.
+    func hoverLift(_ hovering: Bool) -> some View {
+        modifier(HoverLift(hovering: hovering))
     }
 
     /// Soft shadow that keeps white text readable when the wallpaper behind the panel is bright.
     func legibleOnGlass() -> some View {
         shadow(color: .black.opacity(0.35), radius: 1.5, y: 0.5)
+    }
+}
+
+private struct HoverLift: ViewModifier {
+    let hovering: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(hovering && !reduceMotion ? 1.12 : 1)
+            .animation(.easeOut(duration: 0.14), value: hovering)
     }
 }
 

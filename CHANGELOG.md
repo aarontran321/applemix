@@ -6,6 +6,9 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+### Mixer
+- Pointing at a button no longer puts a circle or capsule behind it. The icon brightens and grows slightly instead.
+
 ## [0.1.3] — 2026-12-22
 
 ### App

@@ -51,13 +51,13 @@ struct DeviceMenu: View {
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Ink.secondary)
+                        .foregroundStyle(hovering ? Ink.primary : Ink.tertiary)
+                        .hoverLift(hovering)
                 }
             }
             .foregroundStyle(Ink.primary)
             .legibleOnGlass()
             .frame(height: Layout.line)
-            .hoverChip(hovering)
             .contentShape(Rectangle().inset(by: -Layout.tight))
         }
         .onHover { hovering = $0 }
@@ -140,7 +140,8 @@ struct AppOutputButton: View {
             }
         } label: {
             Image(systemName: uid == nil ? "display" : (selected?.symbol ?? "speaker.wave.2"))
-                .foregroundStyle(uid == nil || known ? AnyShapeStyle(Ink.primary) : AnyShapeStyle(.orange))
+                .foregroundStyle(uid != nil && !known ? Color.orange
+                    : hovering || uid != nil ? Ink.primary : Ink.tertiary)
                 .rowButton(hovering: hovering)
         }
         .onHover { hovering = $0 }

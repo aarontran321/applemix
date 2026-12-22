@@ -540,7 +540,7 @@ private struct AppRow: View {
                     AppOutputButton(store: store, app: app)
                     AppOptionsMenu(app: app, settings: settings, store: store)
                 }
-                // Lines the dots up with the percent below, not the edge of their round button.
+                // Lines the dots up with the percent below, not the edge of their click area.
                 .padding(.trailing, -5)
                 .frame(height: Layout.line)
                 LevelLine(app: app, store: store, disabled: routeError != nil,
@@ -747,13 +747,13 @@ private struct BoostButton: View {
         Button { store.setBoost(next, for: app) } label: {
             Text("\(Int(settings.boost))×")
                 .font(Fonts.boost)
-                .foregroundStyle(boosted ? Color.orange : rowActive ? Ink.primary : Ink.tertiary)
+                .foregroundStyle(boosted ? Color.orange : hovering ? Ink.primary : rowActive ? Ink.secondary : Ink.tertiary)
                 .legibleOnGlass()
                 .fixedSize()
                 .opacity(settings.muted ? 0.55 : 1)
+                .hoverLift(hovering)
                 .frame(width: Layout.boostWidth, height: Layout.boostHeight)
-                .background { Gloss(shape: Capsule(), fill: Ink.chipHover).opacity(hovering ? 1 : 0) }
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -786,7 +786,7 @@ private struct AppOptionsMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .foregroundStyle(Ink.primary)
+                .foregroundStyle(hoveringButton ? Ink.primary : Ink.tertiary)
                 .rowButton(hovering: hoveringButton)
         }
         .onHover { hoveringButton = $0 }
@@ -850,8 +850,8 @@ private struct MixerFooter: View {
                 settingsMenu
                 Spacer(minLength: 0)
             }
-            // Centres the round button on the leading column.
-            .padding(.leading, Layout.tilePadH - (Layout.chipHeight - Layout.lead) / 2)
+            // Centres the gear on the leading column.
+            .padding(.leading, Layout.tilePadH - (Layout.footerButton - Layout.lead) / 2)
             .background {
                 Button("Quit OrchardMix") { NSApp.terminate(nil) }
                     .keyboardShortcut("q", modifiers: .command)
@@ -918,16 +918,16 @@ private struct MixerFooter: View {
         } label: {
             Image(systemName: "gearshape.fill")
                 .font(Fonts.symbol)
-                .foregroundStyle(hoveringGear ? Ink.primary : Ink.secondary)
+                .foregroundStyle(hoveringGear ? Ink.primary : Ink.tertiary)
                 .legibleOnGlass()
                 .overlay(alignment: .topTrailing) {
                     if attention {
                         Circle().fill(.orange).frame(width: 6, height: 6).offset(x: 2, y: -1)
                     }
                 }
-                .frame(width: Layout.chipHeight, height: Layout.chipHeight)
-                .background { Gloss(shape: Circle(), fill: Ink.chipHover).opacity(hoveringGear ? 1 : 0) }
-                .contentShape(Circle())
+                .hoverLift(hoveringGear)
+                .frame(width: Layout.footerButton, height: Layout.footerButton)
+                .contentShape(Rectangle())
         }
         .onHover { hoveringGear = $0 }
         .help("Settings")

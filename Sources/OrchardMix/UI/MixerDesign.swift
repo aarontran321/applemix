@@ -33,11 +33,9 @@ enum Layout {
     static let level: CGFloat = 36
 
     // Inline controls
-    /// How far a hover capsule reaches past its label. The same on both sides, and less than
-    /// `tilePadH`, so the capsule never touches the label or the tile edge.
-    static let chipOutset: CGFloat = 8
-    static let chipHeight: CGFloat = 26
-    /// Round icon buttons on an app row. Taller than the line, so it takes no extra row height.
+    /// Click area of the gear.
+    static let footerButton: CGFloat = 26
+    /// Click area of the icon buttons on an app row. Taller than the line, so it takes no extra row height.
     static let rowButton: CGFloat = 26
     /// Clickable boost level. It overhangs the icon column a little and stops short of the icon.
     static let boostWidth: CGFloat = 28
@@ -75,7 +73,7 @@ enum Fonts {
 enum Ink {
     static let primary = Color.white
     static let secondary = Color.white.opacity(0.78)
-    /// An available control that is off.
+    /// An available control that is off, or an icon button the pointer is not on.
     static let tertiary = Color.white.opacity(0.58)
 
     static let tile: Double = 0.04
@@ -83,7 +81,8 @@ enum Ink {
     /// Keyboard focus.
     static let tileFocus: Double = 0.18
     static let chip: Double = 0.10
-    static let chipHover: Double = 0.14
+    /// Row under the pointer in a dropdown.
+    static let menuRowHover: Double = 0.14
     static let track: Double = 0.24
 
     /// Blur and black over the middle of the Liquid Glass panel (macOS 26). Less of either is clearer;
