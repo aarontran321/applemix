@@ -1,5 +1,5 @@
 cask "applemix" do
-  version "0.1.1"
+  version "0.1.2"
   # Tools/release.sh updates the version above; nothing records the zip's hash
   # here, because the release workflow builds the zip after the version commit.
   # Each release publishes AppleMix-<version>.zip.sha256 to check by hand.

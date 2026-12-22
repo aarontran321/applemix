@@ -6,6 +6,8 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-22
+
 ### Calls
 - Fixed FaceTime freezing and dropping the call when switching to Bluetooth headphones with **Use Mac Mic with Bluetooth** on. AppleMix now waits for the switch to finish before it touches the call's audio or microphone.
 - Sliders no longer freeze or lag behind while an app's audio route is starting or failing to start.
