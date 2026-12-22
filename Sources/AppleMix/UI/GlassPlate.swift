@@ -8,8 +8,8 @@ enum EQFeature {
 }
 
 enum GlassMetrics {
-    /// Transparent room around the plate so its shadow isn't clipped by the window edge.
-    static let shadowMargin: CGFloat = 8
+    /// The panel fills the menu window, so no separate frame shows around it.
+    static let shadowMargin: CGFloat = 0
 }
 
 extension View {
@@ -18,33 +18,41 @@ extension View {
     @ViewBuilder func glassPlate(cornerRadius: CGFloat, interactive: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26, *) {
-            let glass: Glass = interactive ? .regular.interactive() : .regular
+            let glass: Glass = interactive ? .clear.interactive() : .clear
             self.glassEffect(glass, in: shape)
         } else {
-            self.background(.regularMaterial, in: shape)
+            self.background(.ultraThinMaterial, in: shape)
         }
     }
 
-    /// The floating panel: glass, plus a soft drop shadow that lifts it off the desktop.
+    /// One rounded panel. MenuBarExtra glass plus a dark frost keep the desktop
+    /// only faintly present, so wallpaper shapes do not read through.
+    /// No inner cards and no drawn rim.
     func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
-        self
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background {
+                shape.fill(Color.black.opacity(0.46))
+            }
             .glassPlate(cornerRadius: cornerRadius)
-            .shadow(color: .black.opacity(0.26), radius: 6, y: 3)
-            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+            .clipShape(shape)
             .padding(GlassMetrics.shadowMargin)
     }
 
-    /// A tile inside the panel: a faint lift, no border, so sections read as layers of one surface.
-    func glassTile(cornerRadius: CGFloat, highlighted: Bool = false) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.white.opacity(highlighted ? 0.14 : 0.07))
-        }
+    /// Dropdown plate. Lighter and more opaque than the mixer so the menu reads as its own surface.
+    /// No drop shadow: a SwiftUI shadow on this plate composites as a hard rectangle behind the menu.
+    func floatingMenuPanel(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background {
+                shape.fill(Color(white: 0.28))
+            }
+            .clipShape(shape)
     }
 }
 
 /// The menu window draws its own rim and shadow around the content's bounds, which shows up as a
-/// white outline around the glass. Clear the window so only the plate and its shadow are drawn.
+/// gray outline around the glass. Clear the window so only the plate is drawn.
 /// Also pins the window under the menu bar icon (see `MenuWindowAnchor`).
 struct MenuWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
@@ -58,15 +66,75 @@ struct MenuWindowChrome: NSViewRepresentable {
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false
-            content.wantsLayer = true
-            content.layer?.backgroundColor = NSColor.clear.cgColor
-            content.superview?.wantsLayer = true
-            content.superview?.layer?.backgroundColor = NSColor.clear.cgColor
+            window.invalidateShadow()
+            var view: NSView? = content
+            while let current = view {
+                current.wantsLayer = true
+                current.layer?.backgroundColor = NSColor.clear.cgColor
+                current.layer?.borderWidth = 0
+                current.layer?.shadowOpacity = 0
+                view = current.superview
+            }
+            if let frame = window.contentView?.superview {
+                frame.wantsLayer = true
+                frame.layer?.cornerRadius = 0
+                frame.layer?.masksToBounds = false
+                frame.layer?.borderWidth = 0
+                frame.layer?.backgroundColor = NSColor.clear.cgColor
+            }
+            Self.removeInstalledGlass(from: window)
+            Self.hideGlassRim(in: window.contentView?.superview ?? content)
+            Self.clipHairline(on: content, cornerRadius: 22)
             anchor.attach(to: window)
         }
     }
 
     func makeCoordinator() -> MenuWindowAnchor { MenuWindowAnchor() }
+
+    /// Drop the sibling clear/regular plate from the see-through pass so the
+    /// menu window's own glass is the one surface again.
+    private static func removeInstalledGlass(from window: NSWindow) {
+        let glassID = NSUserInterfaceItemIdentifier("applemix-clear-glass")
+        window.contentView?.superview?.subviews
+            .filter { $0.identifier == glassID }
+            .forEach { $0.removeFromSuperview() }
+    }
+
+    /// Liquid Glass draws a light hairline on the plate edge. Hide that rim layer when it is present.
+    private static func hideGlassRim(in view: NSView?) {
+        guard let view else { return }
+        hideGlassRim(in: view.layer)
+        for child in view.subviews { hideGlassRim(in: child) }
+    }
+
+    private static func hideGlassRim(in layer: CALayer?) {
+        guard let layer else { return }
+        let name = String(describing: type(of: layer))
+        if name.localizedCaseInsensitiveContains("vibrantColorMatrix")
+            || (layer.name?.localizedCaseInsensitiveContains("rim") ?? false)
+            || (layer.name?.localizedCaseInsensitiveContains("highlight") ?? false) {
+            layer.isHidden = true
+            layer.opacity = 0
+        }
+        layer.borderWidth = 0
+        layer.sublayers?.forEach { hideGlassRim(in: $0) }
+    }
+
+    /// Glass draws a light hairline on the outer pixel. Mask that edge off so the panel meets the desktop cleanly.
+    private static func clipHairline(on view: NSView, cornerRadius: CGFloat) {
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        let inset: CGFloat = 2
+        let rect = view.bounds.insetBy(dx: inset, dy: inset)
+        let mask = CAShapeLayer()
+        mask.path = CGPath(
+            roundedRect: rect,
+            cornerWidth: max(cornerRadius - inset, 0),
+            cornerHeight: max(cornerRadius - inset, 0),
+            transform: nil
+        )
+        layer.mask = mask
+    }
 }
 
 /// Places the glass like a native status-item menu: its left edge on the icon's left edge, a small

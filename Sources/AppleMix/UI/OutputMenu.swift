@@ -43,13 +43,16 @@ struct DeviceMenu: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: selected?.symbol ?? "speaker.wave.2")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.primary)
                     .frame(width: Layout.icon)
                 Text(name)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
             .padding(.trailing, 8)
@@ -137,9 +140,9 @@ struct AppOutputButton: View {
                 }
             }
         } label: {
-            Image(systemName: selected?.symbol ?? "speaker.wave.2")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(uid == nil ? AnyShapeStyle(.secondary) : (known ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange)))
+            Image(systemName: uid == nil ? "display" : (selected?.symbol ?? "speaker.wave.2"))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(uid == nil ? AnyShapeStyle(.secondary) : (known ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)))
                 .frame(width: 20, height: Layout.line)
                 .contentShape(Rectangle())
         }

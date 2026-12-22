@@ -9,13 +9,17 @@ enum Layout {
     static let width: CGFloat = 312
     static let icon: CGFloat = 22
     static let inset: CGFloat = 6
-    /// Panel padding is 10 and its corner 22, so inner tiles use 12 to stay concentric.
-    static let tileRadius: CGFloat = 12
+    static let tileRadius: CGFloat = 16
+    static let tilePadH: CGFloat = 4
+    static let tilePadV: CGFloat = 6
     static let line: CGFloat = 18
     static let lineGap: CGFloat = 2
-    static let row: CGFloat = 2 * line + lineGap + 6
+    static let row: CGFloat = 2 * line + lineGap + tilePadV * 2
     static let caption: CGFloat = 22
-    static let rowGap: CGFloat = 2
+    /// Gap between the header and the first app row.
+    static let headerGap: CGFloat = 10
+    /// Gap between app rows.
+    static let rowGap: CGFloat = 8
     /// Two wrapped caption lines for a route error under the slider.
     static let routeError: CGFloat = 28
     static let maxList: CGFloat = 6 * row + 5 * rowGap + caption
@@ -47,12 +51,13 @@ struct MixerView: View {
                 PermissionBanner(open: store.openAudioPrivacySettings)
             }
             appList
+                .padding(.top, Layout.headerGap - 8)
             if !store.ignoredApps.isEmpty {
                 ignoredCaption
             }
             MixerFooter(store: store)
         }
-        .padding(10)
+        .padding(12)
         .frame(width: Layout.width)
         .floatingGlassPanel(cornerRadius: 22)
         .background(keyboardFocusAnchor)
@@ -98,7 +103,7 @@ struct MixerView: View {
             HStack(spacing: 8) {
                 Button(action: store.toggleSystemMute) {
                     Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.primary)
                         .frame(width: Layout.icon, height: 22)
                         .contentShape(Rectangle())
@@ -106,12 +111,12 @@ struct MixerView: View {
                 .buttonStyle(.plain)
                 .help(store.systemMuted ? "Unmute" : "Mute")
                 .accessibilityLabel(store.systemMuted ? "Unmute system output" : "Mute system output")
-                Slider(value: Binding(get: { store.systemVolume }, set: store.setSystemVolume), in: 0...1)
-                    .controlSize(.small)
-                    .tint(store.systemMuted ? .gray : nil)
-                    .dragOnlySlider()
-                    .accessibilityLabel("System volume")
-                    .accessibilityValue(percent(store.systemVolume))
+                WarmVolumeSlider(
+                    value: Binding(get: { store.systemVolume }, set: store.setSystemVolume),
+                    muted: store.systemMuted
+                )
+                .accessibilityLabel("System volume")
+                .accessibilityValue(percent(store.systemVolume))
                 VolumeReadout(
                     value: store.systemVolume,
                     buffer: focused == .system ? percentBuffer : nil,
@@ -121,9 +126,8 @@ struct MixerView: View {
             .disabled(!store.canSetVolume)
             BluetoothStatus(bluetooth: store.bluetooth)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .glassTile(cornerRadius: Layout.tileRadius, highlighted: keyboardEngaged && focused == .system)
+        .padding(.horizontal, Layout.tilePadH)
+        .padding(.vertical, Layout.tilePadV)
     }
 
     @ViewBuilder private var appList: some View {
@@ -149,6 +153,8 @@ struct MixerView: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 72)
+            .padding(.horizontal, Layout.tilePadH)
+            .padding(.vertical, Layout.tilePadV)
             .accessibilityElement(children: .combine)
         } else {
             let collapsible = !primary.isEmpty && !others.isEmpty
@@ -452,15 +458,19 @@ struct VolumeReadout: View {
     var body: some View {
         HStack(spacing: 0) {
             Text(display)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(buffer != nil || focused ? .primary : .secondary)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
             Text("%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(buffer != nil || focused ? .primary : .secondary)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 2)
         .frame(height: 20)
-        .frame(width: Layout.level - 4, alignment: .trailing)
+        .frame(minWidth: Layout.level, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
+        .lineLimit(1)
         .accessibilityLabel("Volume")
         .accessibilityValue("\(display)%")
     }
@@ -524,21 +534,15 @@ private struct AppRow: View {
                 EQPanel(app: app, store: store, playing: app.isPlaying)
             }
         }
-        .padding(.horizontal, Layout.inset + 2)
-        .padding(.vertical, 3)
+        .padding(.horizontal, Layout.tilePadH)
+        .padding(.vertical, Layout.tilePadV)
         .frame(minHeight: routeError == nil ? Layout.row : Layout.row + Layout.routeError)
-        .background {
-            if focused || hovering {
-                RoundedRectangle(cornerRadius: Layout.tileRadius, style: .continuous)
-                    .fill(.white.opacity(focused ? 0.14 : 0.08))
-            }
-        }
         .onHover { hovering = $0 }
     }
 
     /// Two lines, like Control Center's sound tiles: name and row actions on top, slider and percent
-    /// below, so the slider keeps the full width. Transport sits with the name as one capsule.
-    /// Output and the options menu stay on the trailing edge, away from mute and from skip.
+    /// below, so the slider keeps the full width. Transport sits in a small pill on the right of the
+    /// title row. Output and the options menu stay on the trailing edge, away from mute and from skip.
     private func row(_ settings: AppSettings, routeError: String?) -> some View {
         HStack(spacing: 8) {
             muteButton(muted: settings.muted)
@@ -546,27 +550,26 @@ private struct AppRow: View {
                 HStack(spacing: 4) {
                     titleLine(settings)
                         .opacity(settings.muted ? 0.55 : 1)
+                    Spacer(minLength: 10)
                     if store.media.supports(app) {
                         MediaButtons(app: app, store: store, hovering: hovering || focused)
-                            .padding(.leading, 2)
                     }
-                    Spacer(minLength: 10)
                     eqButton(settings)
                     AppOutputButton(store: store, app: app)
                     AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
                 }
                 .frame(height: Layout.line)
                 HStack(spacing: 6) {
-                    Slider(value: Binding(
-                        get: { settings.volume },
-                        set: { store.setVolume($0, for: app) }
-                    ), in: 0...1) { editing in
-                        if editing { store.sliderGrabbed(app) } else { store.sliderReleased(app) }
-                    }
-                    .controlSize(.small)
-                    .tint(settings.muted || routeError != nil ? .gray : nil)
-                    .dragOnlySlider()
-                    .opacity(settings.muted || routeError != nil ? 0.55 : 1)
+                    WarmVolumeSlider(
+                        value: Binding(
+                            get: { settings.volume },
+                            set: { store.setVolume($0, for: app) }
+                        ),
+                        muted: settings.muted || routeError != nil,
+                        onEditingChanged: { editing in
+                            if editing { store.sliderGrabbed(app) } else { store.sliderReleased(app) }
+                        }
+                    )
                     .accessibilityLabel("\(app.name) volume")
                     .accessibilityValue(levelDescription(settings))
                     VolumeReadout(
@@ -590,11 +593,11 @@ private struct AppRow: View {
     private func titleLine(_ settings: AppSettings) -> some View {
         HStack(spacing: 4) {
             Text(app.name)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(dimmed ? .secondary : .primary)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(dimmed ? Color.secondary : Color.white)
+                .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
                 .lineLimit(1)
                 .layoutPriority(1)
-                .help(app.name)
             if settings.pinned {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 8, weight: .bold))
@@ -717,10 +720,6 @@ private struct MediaButtons: View {
             }
         }
         .padding(.horizontal, 3)
-        .background {
-            Capsule(style: .continuous)
-                .fill(.white.opacity(hovering ? 0.16 : 0.11))
-        }
         .fixedSize()
         .layoutPriority(2)
         .accessibilityElement(children: .contain)
@@ -732,7 +731,7 @@ private struct MediaButtons: View {
             Image(systemName: symbol)
                 .font(.system(size: prominent ? 11 : 10, weight: .semibold))
                 .foregroundStyle(hovering || prominent ? .primary : .secondary)
-                .frame(width: prominent ? 22 : 20, height: Layout.line)
+                .frame(width: prominent ? 18 : 16, height: Layout.line)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -782,7 +781,7 @@ private struct AppOptionsMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(hovering ? .primary : .secondary)
                 .frame(width: 18, height: Layout.line)
                 .contentShape(Rectangle())
@@ -883,15 +882,15 @@ private struct MixerFooter: View {
                 }
             }
         } label: {
-            Image(systemName: "gearshape")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.primary)
                 .overlay(alignment: .topTrailing) {
                     if attention {
                         Circle().fill(.orange).frame(width: 6, height: 6).offset(x: 2, y: -1)
                     }
                 }
-                .frame(width: Layout.icon, height: 22)
+                .frame(width: 18, height: 18)
                 .contentShape(Rectangle())
         }
         .help("Settings")
