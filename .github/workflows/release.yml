@@ -79,7 +79,7 @@ jobs:
             echo "SIGN_ID=-" >> "$GITHUB_ENV"
             exit 0
           fi
-          KEYCHAIN="$RUNNER_TEMP/orchardmixer-signing.keychain-db"
+          KEYCHAIN="$RUNNER_TEMP/orchardmix-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
           echo "::add-mask::$KEYCHAIN_PASSWORD"
           echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
@@ -106,7 +106,7 @@ jobs:
 
       - name: Check signature, hardening, architectures and version
         run: |
-          APP=build/OrchardMixer.app
+          APP=build/OrchardMix.app
           codesign --verify --deep --strict "$APP"
           SIGNING="$(codesign -dvv "$APP" 2>&1)"
           grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$SIGNING" \
@@ -117,7 +117,7 @@ jobs:
           if [[ "$SIGN_ID" != "-" ]] && grep -q '^Signature=adhoc' <<<"$SIGNING"; then
             echo "::error::expected a signature from $SIGN_ID, got ad hoc"; exit 1
           fi
-          ARCHS="$(lipo -archs "$APP/Contents/MacOS/OrchardMixer")"
+          ARCHS="$(lipo -archs "$APP/Contents/MacOS/OrchardMix")"
           for arch in arm64 x86_64; do
             grep -qw "$arch" <<<"$ARCHS" || { echo "::error::binary is missing $arch (has: $ARCHS)"; exit 1; }
           done
@@ -140,27 +140,27 @@ jobs:
             echo "::warning::Notarization needs a Developer ID Application certificate; skipping"
             exit 0
           fi
-          SUBMIT="$RUNNER_TEMP/OrchardMixer-notarize.zip"
-          ditto -c -k --keepParent build/OrchardMixer.app "$SUBMIT"
+          SUBMIT="$RUNNER_TEMP/OrchardMix-notarize.zip"
+          ditto -c -k --keepParent build/OrchardMix.app "$SUBMIT"
           xcrun notarytool submit "$SUBMIT" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
             --password "$APPLE_APP_PASSWORD" --wait
-          xcrun stapler staple build/OrchardMixer.app
-          xcrun stapler validate build/OrchardMixer.app
+          xcrun stapler staple build/OrchardMix.app
+          xcrun stapler validate build/OrchardMix.app
           echo "NOTARIZED=1" >> "$GITHUB_ENV"
 
       - name: Package
         run: |
           mkdir -p dist
-          ZIP="dist/OrchardMixer-$VERSION.zip"
-          ditto -c -k --keepParent build/OrchardMixer.app "$ZIP"
-          (cd dist && shasum -a 256 "OrchardMixer-$VERSION.zip") > "$ZIP.sha256"
+          ZIP="dist/OrchardMix-$VERSION.zip"
+          ditto -c -k --keepParent build/OrchardMix.app "$ZIP"
+          (cd dist && shasum -a 256 "OrchardMix-$VERSION.zip") > "$ZIP.sha256"
           # Check the zip people download, not just the app it was made from.
           CHECK="$(mktemp -d)"
           ditto -x -k "$ZIP" "$CHECK"
-          codesign --verify --deep --strict "$CHECK/OrchardMixer.app"
+          codesign --verify --deep --strict "$CHECK/OrchardMix.app"
           # The same zip under a name that never changes, so install.sh and the
-          # README (releases/latest/download/OrchardMixer.zip) always get the newest.
-          cp -f "$ZIP" dist/OrchardMixer.zip
+          # README (releases/latest/download/OrchardMix.zip) always get the newest.
+          cp -f "$ZIP" dist/OrchardMix.zip
           cat "$ZIP.sha256"
 
       - name: Write release notes
@@ -170,14 +170,14 @@ jobs:
             if [[ "$SIGN_ID" == "-" ]]; then
               echo "> [!WARNING]"
               echo "> This build is signed ad hoc, so macOS treats every release as a new app. After updating, open"
-              echo "> **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMixer"
+              echo "> **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix"
               echo "> with **−**, then lower an app's volume and allow it again. Until you do, apps sound muted below 100%."
               echo
             fi
             if [[ "${NOTARIZED:-}" != 1 ]]; then
               echo "> [!NOTE]"
               echo "> Not notarized. Installing with the one-line \`install.sh\` command avoids the Gatekeeper prompt;"
-              echo "> for a browser download, run \`xattr -dr com.apple.quarantine /Applications/OrchardMixer.app\` once."
+              echo "> for a browser download, run \`xattr -dr com.apple.quarantine /Applications/OrchardMix.app\` once."
               echo
             fi
             cat "$RUNNER_TEMP/changelog.md"
@@ -192,13 +192,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          FILES=("dist/OrchardMixer-$VERSION.zip" "dist/OrchardMixer-$VERSION.zip.sha256" dist/OrchardMixer.zip)
+          FILES=("dist/OrchardMix-$VERSION.zip" "dist/OrchardMix-$VERSION.zip.sha256" dist/OrchardMix.zip)
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" -R "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" -t "OrchardMixer $VERSION" -F "$RUNNER_TEMP/notes.md"
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" -t "OrchardMix $VERSION" -F "$RUNNER_TEMP/notes.md"
           else
             gh release create "$TAG" "${FILES[@]}" -R "$GITHUB_REPOSITORY" --verify-tag \
-              -t "OrchardMixer $VERSION" -F "$RUNNER_TEMP/notes.md"
+              -t "OrchardMix $VERSION" -F "$RUNNER_TEMP/notes.md"
           fi
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
 

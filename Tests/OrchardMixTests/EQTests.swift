@@ -1,5 +1,5 @@
 import Accelerate
-import OrchardMixerCore
+import OrchardMixCore
 import Foundation
 import Testing
 

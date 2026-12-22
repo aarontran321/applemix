@@ -1,4 +1,4 @@
-import OrchardMixerCore
+import OrchardMixCore
 import SwiftUI
 
 /// One 10-band EQ for an app. The switch starts off; the curve starts flat.

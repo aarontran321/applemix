@@ -67,7 +67,7 @@ enum QuitConfirmation {
         defer { prompting = false }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Quit OrchardMixer?"
+        alert.messageText = "Quit OrchardMix?"
         alert.informativeText = "App volumes go back to normal."
         alert.alertStyle = .warning
         let cancel = alert.addButton(withTitle: "Cancel")

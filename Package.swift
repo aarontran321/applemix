@@ -2,18 +2,18 @@
 import PackageDescription
 
 let package = Package(
-    name: "OrchardMixer",
+    name: "OrchardMix",
     platforms: [.macOS("14.4")],
     targets: [
         .target(
-            name: "OrchardMixerCore",
-            path: "Sources/OrchardMixerCore",
+            name: "OrchardMixCore",
+            path: "Sources/OrchardMixCore",
             linkerSettings: [.linkedFramework("Accelerate")]
         ),
         .executableTarget(
-            name: "OrchardMixer",
-            dependencies: ["OrchardMixerCore"],
-            path: "Sources/OrchardMixer",
+            name: "OrchardMix",
+            dependencies: ["OrchardMixCore"],
+            path: "Sources/OrchardMix",
             swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
@@ -24,9 +24,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "OrchardMixerTests",
-            dependencies: ["OrchardMixerCore"],
-            path: "Tests/OrchardMixerTests",
+            name: "OrchardMixTests",
+            dependencies: ["OrchardMixCore"],
+            path: "Tests/OrchardMixTests",
             linkerSettings: [.linkedFramework("Accelerate")]
         ),
     ]

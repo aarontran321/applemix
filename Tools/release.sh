@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Cuts an OrchardMixer release in one command.
+# Cuts an OrchardMix release in one command.
 #
 #   Tools/release.sh           # patch bump: 0.1.0 -> 0.1.1
 #   Tools/release.sh minor     # 0.1.1 -> 0.2.0
@@ -23,9 +23,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-REPO="aarontran321/orchardmixer"
+REPO="aarontran321/orchardmix"
 PLIST="Resources/Info.plist"
-CASK="Casks/orchardmixer.rb"
+CASK="Casks/orchardmix.rb"
 BUMP="${1:-patch}"
 
 die() { echo "release: $*" >&2; exit 1; }
@@ -129,7 +129,7 @@ fi
 
 # --- Tag and push ----------------------------------------------------------
 
-git tag -a "$TAG" -m "OrchardMixer $VERSION"
+git tag -a "$TAG" -m "OrchardMix $VERSION"
 git push -q origin main
 git push -q origin "$TAG"
 

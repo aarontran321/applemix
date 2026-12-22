@@ -1,5 +1,5 @@
 import AppKit
-import OrchardMixerCore
+import OrchardMixCore
 import Observation
 import ServiceManagement
 

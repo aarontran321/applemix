@@ -1,5 +1,5 @@
 import AppKit
-import OrchardMixerCore
+import OrchardMixCore
 import CoreAudio
 import Darwin
 
@@ -164,7 +164,7 @@ final class AudioProcessMonitor {
             let pid = readProperty(id, kAudioProcessPropertyPID, initial: pid_t(0))
             guard pid > 0, pid != getpid() else { continue }
             let bundleID = processBundleID(id)
-            // Never list OrchardMixer itself (incl. another instance): its audio is other apps' re-played audio.
+            // Never list OrchardMix itself (incl. another instance): its audio is other apps' re-played audio.
             if let bundleID, bundleID == Bundle.main.bundleIdentifier { continue }
             if !menuOpen && !mayBelongToWatch(bundleID, pid: pid) { continue }
             let running = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))
