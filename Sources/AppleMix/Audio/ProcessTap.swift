@@ -2,44 +2,50 @@ import Accelerate
 import AppleMixCore
 import CoreAudio
 import Foundation
+import os
 
-/// One private tap and its output route. The IO block never captures the owner,
-/// so dropping the last reference also tears down a partially started chain.
-@MainActor
-final class ProcessTap {
-    private var tapID = AudioObjectID(kAudioObjectUnknown)
-    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
-    private var ioProc: AudioDeviceIOProcID?
+/// One private tap and its output route. `start` waits on coreaudiod, for a second or more while a
+/// Bluetooth call is switching, so it runs off the main thread. `stop` may be called from any thread,
+/// even during a start: it unmutes the app at once, and the start then cleans up after itself.
+final class ProcessTap: @unchecked Sendable {
+    private struct Chain {
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        var aggregate = AudioObjectID(kAudioObjectUnknown)
+        var ioProc: AudioDeviceIOProcID?
+        var starting = false
+        var stopped = false
+    }
+
+    private let chain = OSAllocatedUnfairLock(uncheckedState: Chain())
     private let queue = DispatchQueue(label: "AppleMix.ProcessTap", qos: .userInteractive)
-    private let target = UnsafeMutablePointer<Float>.allocate(capacity: 1)
-    private let current = UnsafeMutablePointer<Float>.allocate(capacity: 1)
-    /// Incremented by the IO callback; lets the engine verify the route is actually running.
-    private let callbacks = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    /// Incremented when the callback copies tap audio, or writes intentional mute silence.
-    private let copied = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    /// Cleared in deinit so a late EQ swap cannot touch freed pointers.
-    private let alive = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    /// The IO block runs on `queue`. Coefficient swaps hop to that queue, so the callback
-    /// only ever reads a setup that is not being freed. The hop is async so a wedged
-    /// callback cannot freeze the main thread.
-    private let eqOn = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    private let eqSetup = UnsafeMutablePointer<vDSP_biquad_Setup?>.allocate(capacity: 1)
-    private let delayL = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
-    private let delayR = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
+    private let buffers: TapBuffers
+    /// Written by `start`, read by `setEQ` after the start has finished.
     private var sampleRate: Double = 48_000
 
+    init(gain: Float) {
+        buffers = TapBuffers(gain: gain)
+    }
+
+    deinit { stop() }
+
     /// `sharesClock` is true when the tapped app already plays to `output` and that device is Bluetooth.
-    init(processes: Set<AudioObjectID>, output: AudioObjectID, sharesClock: Bool,
-         gain: Float, eq: EQSettings) throws {
-        target.initialize(to: gain)
-        current.initialize(to: gain)
-        callbacks.initialize(to: 0)
-        copied.initialize(to: 0)
-        alive.initialize(to: 1)
-        eqOn.initialize(to: 0)
-        eqSetup.initialize(to: nil)
-        delayL.initialize(repeating: 0, count: EQMath.delayCapacity)
-        delayR.initialize(repeating: 0, count: EQMath.delayCapacity)
+    func start(processes: Set<AudioObjectID>, output: AudioObjectID, sharesClock: Bool, eq: EQSettings) throws {
+        chain.withLockUnchecked { $0.starting = true }
+        let result = Result { try build(processes: processes, output: output, sharesClock: sharesClock, eq: eq) }
+        let stopped = chain.withLockUnchecked { chain in
+            chain.starting = false
+            return chain.stopped
+        }
+        if case .failure = result { stop() }
+        if stopped {
+            stop()
+            throw AudioError("Audio route was cancelled")
+        }
+        try result.get()
+    }
+
+    private func build(processes: Set<AudioObjectID>, output: AudioObjectID, sharesClock: Bool,
+                       eq: EQSettings) throws {
         guard output != kAudioObjectUnknown else { throw AudioError("No default audio output") }
         let outputUID = try output.getString(kAudioDevicePropertyDeviceUID)
 
@@ -47,8 +53,14 @@ final class ProcessTap {
         description.uuid = UUID()
         description.isPrivate = true
         description.muteBehavior = .mutedWhenTapped
+        var tapID = AudioObjectID(kAudioObjectUnknown)
         try checkAudio(AudioHardwareCreateProcessTap(description, &tapID),
                        "Could not tap audio. Check System Audio Recording permission")
+        let cancelled = chain.withLockUnchecked { [tapID] chain in
+            chain.tap = tapID
+            return chain.stopped
+        }
+        guard !cancelled else { throw AudioError("Audio route was cancelled") }
 
         let tapUID = try tapID.getString(kAudioTapPropertyUID)
         let format = try tapID.getProperty(kAudioTapPropertyFormat, default: AudioStreamBasicDescription())
@@ -78,8 +90,10 @@ final class ProcessTap {
             ]],
             kAudioAggregateDeviceTapAutoStartKey: 1
         ]
+        var aggregateID = AudioObjectID(kAudioObjectUnknown)
         try checkAudio(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregateID),
                        "Could not create audio output route")
+        chain.withLockUnchecked { [aggregateID] in $0.aggregate = aggregateID }
         // The callback runs at the aggregate's rate. A mixdown tap's own format can claim 48 kHz
         // while a call has the device at 24 kHz.
         if let rate = try? aggregateID.getProperty(kAudioDevicePropertyNominalSampleRate, default: 0.0), rate >= 1 {
@@ -94,12 +108,16 @@ final class ProcessTap {
         let outRight = pair.count == 2 && pair[1] > 0 ? Int(pair[1]) - 1 : 1
         installEQ(eq, beforeStart: true)
         let block = makeIOBlock(channels: Int(format.mChannelsPerFrame), outLeft: outLeft, outRight: outRight,
-                                current: current, target: target, callbacks: callbacks, copied: copied,
-                                eqOn: eqOn, eqSetup: eqSetup, delayL: delayL, delayR: delayR)
+                                current: buffers.current, target: buffers.target,
+                                callbacks: buffers.callbacks, copied: buffers.copied,
+                                eqOn: buffers.eqOn, eqSetup: buffers.eqSetup,
+                                delayL: buffers.delayL, delayR: buffers.delayR)
+        var ioProc: AudioDeviceIOProcID?
         try checkAudio(AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregateID, queue, block),
                        "Could not register audio callback")
         guard let ioProc else { throw AudioError("Missing audio callback") }
-        disableHardwareInputs(ioProc)
+        chain.withLockUnchecked { $0.ioProc = ioProc }
+        disableHardwareInputs(ioProc, aggregate: aggregateID)
         // Calls (FaceTime via avconferenced) duck every other client to ~-15 dB. Our output *is* the
         // app's audio, so a re-played call would be ducked under itself and sound muted.
         output.optOutOfDucking()
@@ -108,10 +126,10 @@ final class ProcessTap {
     }
 
     /// IO callback count. Read without the tap queue so a stuck IO thread cannot freeze the checker.
-    var callbackCount: UInt32 { callbacks.pointee }
+    var callbackCount: UInt32 { buffers.callbacks.pointee }
 
     /// Successful copies, or intentional mute writes. Read off the tap queue like `callbackCount`.
-    var copiedCount: UInt32 { copied.pointee }
+    var copiedCount: UInt32 { buffers.copied.pointee }
 
     /// True once the device has called the IO block at least once.
     var isRunning: Bool { callbackCount > 0 }
@@ -119,7 +137,7 @@ final class ProcessTap {
     func setGain(_ gain: Float) {
         // A single aligned Float store is enough for the callback to see the new gain.
         // Do not wait on the tap queue: a wedged IO thread would freeze the watchdog and quit.
-        target.pointee = gain
+        buffers.target.pointee = gain
     }
 
     /// Swap the biquad the IO callback already reads. Building the setup happens here, off the callback.
@@ -129,23 +147,15 @@ final class ProcessTap {
 
     private func installEQ(_ eq: EQSettings, beforeStart: Bool) {
         let install = eq.affectsAudio ? EQMath.makeSetup(gains: eq.clampedBands, sampleRate: sampleRate) : nil
-        let enabled = eqOn
-        let setupPointer = eqSetup
-        let left = delayL
-        let right = delayR
-        let alive = self.alive
+        let buffers = self.buffers
         let swap = {
-            guard alive.pointee == 1 else {
-                if let install { vDSP_biquad_DestroySetup(install) }
-                return
-            }
-            enabled.pointee = install == nil ? 0 : 1
+            buffers.eqOn.pointee = install == nil ? 0 : 1
             if install == nil {
-                memset(left, 0, EQMath.delayBytes)
-                memset(right, 0, EQMath.delayBytes)
+                memset(buffers.delayL, 0, EQMath.delayBytes)
+                memset(buffers.delayR, 0, EQMath.delayBytes)
             }
-            let previous = setupPointer.pointee
-            setupPointer.pointee = install
+            let previous = buffers.eqSetup.pointee
+            buffers.eqSetup.pointee = install
             if let previous { vDSP_biquad_DestroySetup(previous) }
         }
         if beforeStart {
@@ -158,7 +168,7 @@ final class ProcessTap {
     /// The output device's own input streams (e.g. a USB interface's mic) are part of the aggregate.
     /// Mark them unused so they're never powered on: otherwise macOS treats the route as microphone
     /// use. Only the trailing input stream(s), the tap, stay on. Failure is harmless.
-    private func disableHardwareInputs(_ proc: AudioDeviceIOProcID) {
+    private func disableHardwareInputs(_ proc: AudioDeviceIOProcID, aggregate aggregateID: AudioObjectID) {
         let streams: [AudioObjectID] = (try? aggregateID.getArray(kAudioDevicePropertyStreams,
                                                                  scope: kAudioObjectPropertyScopeInput)) ?? []
         guard streams.count > 1 else { return }
@@ -179,79 +189,77 @@ final class ProcessTap {
         AudioObjectSetPropertyData(aggregateID, &address, 0, nil, UInt32(size), raw)
     }
 
-    deinit {
-        // Unmute first so a stuck IO thread cannot keep the app silent, and so the
-        // watchdog and quit stay on a free main thread.
-        alive.pointee = 0
-        let tap = tapID
-        tapID = kAudioObjectUnknown
-        if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
-
-        let agg = aggregateID
-        let proc = ioProc
-        aggregateID = kAudioObjectUnknown
-        ioProc = nil
-        let setup = eqSetup.pointee
-        eqSetup.pointee = nil
-        let cleanup = TapCleanup(queue: queue, setup: setup, current: current, target: target,
-                                 callbacks: callbacks, copied: copied, alive: alive, eqOn: eqOn,
-                                 eqSetup: eqSetup, delayL: delayL, delayR: delayR)
+    /// Unmute the app, then take the route apart. Never waits: a stuck IO thread or a busy coreaudiod
+    /// must not hold up the caller.
+    func stop() {
+        let taken = chain.withLockUnchecked { chain in
+            chain.stopped = true
+            var taken = Chain()
+            taken.tap = chain.tap
+            chain.tap = AudioObjectID(kAudioObjectUnknown)
+            // A start still in progress is using the aggregate. It calls `stop` again when it ends.
+            guard !chain.starting else { return taken }
+            taken.aggregate = chain.aggregate
+            taken.ioProc = chain.ioProc
+            chain.aggregate = AudioObjectID(kAudioObjectUnknown)
+            chain.ioProc = nil
+            return taken
+        }
+        let hasAggregate = taken.aggregate != kAudioObjectUnknown
+        guard taken.tap != kAudioObjectUnknown || hasAggregate else { return }
+        let buffers = self.buffers
+        let queue = self.queue
         DispatchQueue.global(qos: .userInitiated).async {
-            if let proc {
-                AudioDeviceStop(agg, proc)
-                AudioDeviceDestroyIOProcID(agg, proc)
+            if taken.tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(taken.tap) }
+            guard hasAggregate else { return }
+            if let proc = taken.ioProc {
+                AudioDeviceStop(taken.aggregate, proc)
+                AudioDeviceDestroyIOProcID(taken.aggregate, proc)
             }
-            if agg != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(agg) }
-            cleanup.finish()
+            AudioHardwareDestroyAggregateDevice(taken.aggregate)
+            // The IO block uses raw pointers, so keep the buffers until its queue has drained.
+            queue.sync { withExtendedLifetime(buffers) {} }
         }
     }
 }
 
-/// Holds tap buffers until IO has stopped, off the main thread.
-private final class TapCleanup: @unchecked Sendable {
-    let queue: DispatchQueue
-    let setup: vDSP_biquad_Setup?
-    let current: UnsafeMutablePointer<Float>
-    let target: UnsafeMutablePointer<Float>
-    let callbacks: UnsafeMutablePointer<UInt32>
-    let copied: UnsafeMutablePointer<UInt32>
-    let alive: UnsafeMutablePointer<UInt32>
-    let eqOn: UnsafeMutablePointer<UInt32>
-    let eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>
-    let delayL: UnsafeMutablePointer<Float>
-    let delayR: UnsafeMutablePointer<Float>
+/// Memory shared with the IO block. Freed only when the route object is gone and its IO has stopped.
+private final class TapBuffers: @unchecked Sendable {
+    let target = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+    let current = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+    /// Incremented by the IO callback; lets the engine verify the route is actually running.
+    let callbacks = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    /// Incremented when the callback copies tap audio, or writes intentional mute silence.
+    let copied = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    /// The IO block runs on the route's queue. Coefficient swaps hop to that queue, so the callback
+    /// only ever reads a setup that is not being freed. The hop is async so a wedged callback cannot
+    /// freeze the main thread.
+    let eqOn = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    let eqSetup = UnsafeMutablePointer<vDSP_biquad_Setup?>.allocate(capacity: 1)
+    let delayL = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
+    let delayR = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
 
-    init(queue: DispatchQueue, setup: vDSP_biquad_Setup?, current: UnsafeMutablePointer<Float>,
-         target: UnsafeMutablePointer<Float>, callbacks: UnsafeMutablePointer<UInt32>,
-         copied: UnsafeMutablePointer<UInt32>, alive: UnsafeMutablePointer<UInt32>,
-         eqOn: UnsafeMutablePointer<UInt32>, eqSetup: UnsafeMutablePointer<vDSP_biquad_Setup?>,
-         delayL: UnsafeMutablePointer<Float>, delayR: UnsafeMutablePointer<Float>) {
-        self.queue = queue
-        self.setup = setup
-        self.current = current
-        self.target = target
-        self.callbacks = callbacks
-        self.copied = copied
-        self.alive = alive
-        self.eqOn = eqOn
-        self.eqSetup = eqSetup
-        self.delayL = delayL
-        self.delayR = delayR
+    init(gain: Float) {
+        target.initialize(to: gain)
+        current.initialize(to: gain)
+        callbacks.initialize(to: 0)
+        copied.initialize(to: 0)
+        eqOn.initialize(to: 0)
+        eqSetup.initialize(to: nil)
+        delayL.initialize(repeating: 0, count: EQMath.delayCapacity)
+        delayR.initialize(repeating: 0, count: EQMath.delayCapacity)
     }
 
-    func finish() {
-        queue.sync {
-            if let setup { vDSP_biquad_DestroySetup(setup) }
-            current.deallocate()
-            target.deallocate()
-            callbacks.deallocate()
-            copied.deallocate()
-            alive.deallocate()
-            eqOn.deallocate()
-            eqSetup.deallocate()
-            delayL.deallocate()
-            delayR.deallocate()
-        }
+    deinit {
+        if let setup = eqSetup.pointee { vDSP_biquad_DestroySetup(setup) }
+        target.deallocate()
+        current.deallocate()
+        callbacks.deallocate()
+        copied.deallocate()
+        eqOn.deallocate()
+        eqSetup.deallocate()
+        delayL.deallocate()
+        delayR.deallocate()
     }
 }
 
