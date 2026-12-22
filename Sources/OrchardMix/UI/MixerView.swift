@@ -69,10 +69,10 @@ struct MixerView: View {
 
     @ViewBuilder private var appList: some View {
         let all = store.rows
-        let playing = all.filter { $0.app.isPlaying }
-        let pinnedSilent = all.filter { !$0.app.isPlaying && store.isPinned($0.app) }
-        let heldSilent = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && store.isHeld($0.app) }
-        let others = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && !store.isHeld($0.app) }
+        let playing = all.filter { $0.app.isActive }
+        let pinnedSilent = all.filter { !$0.app.isActive && store.isPinned($0.app) }
+        let heldSilent = all.filter { !$0.app.isActive && !store.isPinned($0.app) && store.isHeld($0.app) }
+        let others = all.filter { !$0.app.isActive && !store.isPinned($0.app) && !store.isHeld($0.app) }
         let primary = playing + pinnedSilent + heldSilent
 
         if primary.isEmpty && others.isEmpty {
@@ -116,7 +116,7 @@ struct MixerView: View {
                     VStack(alignment: .leading, spacing: Layout.rowGap) {
                         ForEach(primary) { row in
                             AppRow(app: row.app, store: store,
-                                   dimmed: !row.app.isPlaying,
+                                   dimmed: !row.app.isActive,
                                    focused: keyboardEngaged && focused == .app(row.app.id),
                                    percentBuffer: focused == .app(row.app.id) ? percentBuffer : nil,
                                    eqOpen: eqAppID == row.app.id,
@@ -205,10 +205,10 @@ struct MixerView: View {
     private var focusOrder: [MixerFocus] {
         var order: [MixerFocus] = [.system]
         let all = store.rows
-        let playing = all.filter { $0.app.isPlaying }
-        let pinnedSilent = all.filter { !$0.app.isPlaying && store.isPinned($0.app) }
-        let heldSilent = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && store.isHeld($0.app) }
-        let others = all.filter { !$0.app.isPlaying && !store.isPinned($0.app) && !store.isHeld($0.app) }
+        let playing = all.filter { $0.app.isActive }
+        let pinnedSilent = all.filter { !$0.app.isActive && store.isPinned($0.app) }
+        let heldSilent = all.filter { !$0.app.isActive && !store.isPinned($0.app) && store.isHeld($0.app) }
+        let others = all.filter { !$0.app.isActive && !store.isPinned($0.app) && !store.isHeld($0.app) }
         let showExtra = showOthers || playing.isEmpty && pinnedSilent.isEmpty && heldSilent.isEmpty
         for row in playing + pinnedSilent + heldSilent {
             order.append(.app(row.app.id))
@@ -879,7 +879,7 @@ private struct MixerFooter: View {
                 }
                 MixerMenuRow(title: "Launch at Login", symbol: "power", checked: store.launchAtLogin,
                              kind: .toggle, dismissOnClick: false) {
-                    store.setLaunchAtLogin(!store.launchAtLogin)
+                    store.toggleLaunchAtLogin()
                 }
                 if store.callMicrophone.available || store.callMicrophone.enabled {
                     MixerMenuRow(title: "Use Mac Mic with Bluetooth", symbol: "mic", checked: store.callMicrophone.enabled,

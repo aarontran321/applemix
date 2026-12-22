@@ -8,7 +8,36 @@ struct AudioApp: Identifiable, Equatable {
     let name: String
     let pid: pid_t
     var processObjectIDs: [AudioObjectID]
+    /// Producing audio right now. Only this may start a tap.
     var isPlaying: Bool
+    /// Playing a video that may be muted at its source, so there can be no audio to tap yet.
+    var hasVideo = false
+    /// Belongs with the playing apps in the list.
+    var isActive: Bool { isPlaying || hasVideo }
+}
+
+/// The running apps as one refresh sees them. Every fact about an app (pid, bundle ID, policy) is a call
+/// to another process, and reading them for all running apps took longer than the rest of the refresh.
+/// So apps are looked up one at a time, once each, and the whole list is read only when that fails.
+@MainActor
+private final class RunningApps {
+    private lazy var all = NSWorkspace.shared.runningApplications.compactMap { app in
+        app.bundleIdentifier.map { (id: $0, app: app) }
+    }
+    /// Regular apps by pid. A stored nil means the pid was looked up and isn't one.
+    private var regular: [pid_t: NSRunningApplication?] = [:]
+
+    func regularApp(_ pid: pid_t) -> NSRunningApplication? {
+        if let known = regular[pid] { return known }
+        let app = NSRunningApplication(processIdentifier: pid)
+        let found = app?.activationPolicy == .regular ? app : nil
+        regular.updateValue(found, forKey: pid)
+        return found
+    }
+
+    func regularApps(where matches: (String) -> Bool) -> [NSRunningApplication] {
+        all.filter { matches($0.id) && $0.app.activationPolicy == .regular }.map(\.app)
+    }
 }
 
 @MainActor
@@ -26,9 +55,14 @@ final class AudioProcessMonitor {
     private var heldCallOwner: String?
 
     private var listListener: AudioListener?
+    /// Finds media that started muted. Only while the menu is open.
+    private var videoLocks: VideoLocks?
     /// IsRunningOutput is the playing flag, but it does not notify for every client.
     /// IsRunning does, and the output flag has already flipped when that callback runs.
     private var outputListeners: [AudioObjectID: [AudioListener]] = [:]
+    /// A process keeps its bundle ID for life. The pid is still read each time, so an object ID that
+    /// comes back for another process is never mistaken for the old one.
+    private var bundleIDs: [AudioObjectID: (pid: pid_t, bundleID: String)] = [:]
     private var observers: [NSObjectProtocol] = []
     private var refreshPending = false
     private var accepting = true
@@ -63,6 +97,7 @@ final class AudioProcessMonitor {
         onChange = nil
         listListener = nil
         outputListeners.removeAll()
+        stopVideoLocks()
         removeWorkspaceObservers()
     }
 
@@ -78,9 +113,18 @@ final class AudioProcessMonitor {
         }
         if menuOpen {
             installWorkspaceObservers()
+            if videoLocks == nil {
+                videoLocks = VideoLocks { [weak self] in self?.scheduleRefresh() }
+            }
         } else {
+            stopVideoLocks()
             removeWorkspaceObservers()
         }
+    }
+
+    private func stopVideoLocks() {
+        videoLocks?.stop()
+        videoLocks = nil
     }
 
     private func installWorkspaceObservers() {
@@ -134,6 +178,7 @@ final class AudioProcessMonitor {
         // keep per-process listeners. A 100% app must not leave a tap or a wakeup behind.
         if !menuOpen && idleWatch.isEmpty {
             outputListeners.removeAll()
+            bundleIDs.removeAll()
             heldCallOwner = nil
             guard !apps.isEmpty else { return }
             apps = []
@@ -144,17 +189,11 @@ final class AudioProcessMonitor {
         guard let ids = processObjectIDs() else { return }
         let current = Set(ids)
         outputListeners = outputListeners.filter { current.contains($0.key) }
-        var regularCache: [NSRunningApplication]?
-        func regularApps() -> [NSRunningApplication] {
-            if regularCache == nil {
-                regularCache = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
-            }
-            return regularCache ?? []
-        }
+        bundleIDs = bundleIDs.filter { current.contains($0.key) }
+        let running = RunningApps()
         var grouped: [String: AudioApp] = [:]
         var keptListeners = Set<AudioObjectID>()
-        let regular = regularApps()
-        if let active = regular.first(where: { $0.isActive })?.bundleIdentifier,
+        if let active = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
            CallAttribution.isCallApp(active) {
             lastActiveCallApp = active
         }
@@ -163,13 +202,12 @@ final class AudioProcessMonitor {
         for id in ids.sorted() {
             let pid = readProperty(id, kAudioProcessPropertyPID, initial: pid_t(0))
             guard pid > 0, pid != getpid() else { continue }
-            let bundleID = processBundleID(id)
+            let bundleID = bundleID(of: id, pid: pid)
             // Never list OrchardMix itself (incl. another instance): its audio is other apps' re-played audio.
             if let bundleID, bundleID == Bundle.main.bundleIdentifier { continue }
             if !menuOpen && !mayBelongToWatch(bundleID, pid: pid) { continue }
-            let running = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))
-            let playing = running == 1
-            let owner = owningApp(pid: pid, bundleID: bundleID, regular: regular)
+            let playing = readProperty(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0)) == 1
+            let owner = owningApp(pid: pid, bundleID: bundleID, running: running)
             if playing && CallAttribution.isCallService(bundleID) { sawPlayingCallService = true }
             // Ownerless processes are shown only while playing, and never macOS services
             // (e.g. avconferenced holding the mic for calls/Continuity): they aren't media.
@@ -206,9 +244,23 @@ final class AudioProcessMonitor {
             grouped[key] = app
         }
 
+        if let videoLocks {
+            videoLocks.update()
+            for pid in videoLocks.pids where pid != getpid() {
+                guard let owner = owningApp(pid: pid, bundleID: nil, running: running) else { continue }
+                let key = owner.bundleIdentifier ?? "pid:\(owner.processIdentifier)"
+                var app = grouped[key] ?? AudioApp(
+                    id: key, name: owner.localizedName ?? processName(owner.processIdentifier),
+                    pid: owner.processIdentifier, processObjectIDs: [], isPlaying: false
+                )
+                app.hasVideo = true
+                grouped[key] = app
+            }
+        }
+
         if menuOpen {
-            for app in regular {
-                guard let bundleID = app.bundleIdentifier, CallAttribution.isCallApp(bundleID) else { continue }
+            for app in running.regularApps(where: CallAttribution.isCallApp) {
+                guard let bundleID = app.bundleIdentifier else { continue }
                 if grouped[bundleID] == nil {
                     grouped[bundleID] = AudioApp(
                         id: bundleID, name: app.localizedName ?? bundleID, pid: app.processIdentifier,
@@ -226,35 +278,41 @@ final class AudioProcessMonitor {
         onChange?()
     }
 
-    private func owningApp(pid: pid_t, bundleID: String?, regular: [NSRunningApplication]) -> NSRunningApplication? {
+    private func bundleID(of id: AudioObjectID, pid: pid_t) -> String? {
+        if let known = bundleIDs[id], known.pid == pid { return known.bundleID }
+        guard let bundleID = processBundleID(id) else { return nil }
+        bundleIDs[id] = (pid, bundleID)
+        return bundleID
+    }
+
+    private func owningApp(pid: pid_t, bundleID: String?, running: RunningApps) -> NSRunningApplication? {
         // Some apps play through a shared system service rather than their own process.
         if let bundleID, let apps = Self.serviceOwners[bundleID] {
-            let candidates = regular.filter { apps.contains($0.bundleIdentifier ?? "") }
-            let running = candidates.compactMap(\.bundleIdentifier)
+            let candidates = running.regularApps(where: apps.contains)
             let active = candidates.first(where: \.isActive)?.bundleIdentifier
             guard let chosen = CallAttribution.owner(
-                running: running, active: active, lastActive: lastActiveCallApp, held: heldCallOwner
+                running: candidates.compactMap(\.bundleIdentifier), active: active,
+                lastActive: lastActiveCallApp, held: heldCallOwner
             ) else { return nil }
             heldCallOwner = chosen
             return candidates.first(where: { $0.bundleIdentifier == chosen })
         }
-        if let responsible = responsiblePID?(pid),
-           let app = regular.first(where: { $0.processIdentifier == responsible }) {
-            return app
-        }
+        if let responsible = responsiblePID?(pid), let app = running.regularApp(responsible) { return app }
         var candidate = pid
         var visited = Set<pid_t>()
         while candidate > 1, visited.insert(candidate).inserted {
-            if let app = regular.first(where: { $0.processIdentifier == candidate }) { return app }
+            if let app = running.regularApp(candidate) { return app }
             candidate = parentPID(candidate)
         }
         guard let bundleID else { return nil }
+        let mayOwn = { (id: String) in bundleID == id || bundleID.hasPrefix(id + ".") }
+        // This reads every running app. Closed, only an app being watched is worth that.
+        guard menuOpen || idleWatch.contains(where: mayOwn) || CallAttribution.isCallApp(bundleID) else { return nil }
         // Prefer the most specific ID if the user has related apps running.
-        let runningIDs = regular.compactMap(\.bundleIdentifier)
-        guard let ownerID = CallAttribution.appBundleID(forProcess: bundleID, runningAppIDs: runningIDs) else {
-            return nil
-        }
-        return regular.first { $0.bundleIdentifier == ownerID }
+        let candidates = running.regularApps(where: mayOwn)
+        let ownerID = CallAttribution.appBundleID(forProcess: bundleID,
+                                                  runningAppIDs: candidates.compactMap(\.bundleIdentifier))
+        return candidates.first { $0.bundleIdentifier == ownerID }
     }
 }
 

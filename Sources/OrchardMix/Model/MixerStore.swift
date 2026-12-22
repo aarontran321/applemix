@@ -49,7 +49,7 @@ struct MixerRow: Identifiable, Equatable {
     var id: String { app.id }
     let app: AudioApp
     /// True when this row exists only because the user pinned it (no process objects right now).
-    var isPinnedPlaceholder: Bool { app.processObjectIDs.isEmpty && !app.isPlaying }
+    var isPinnedPlaceholder: Bool { app.processObjectIDs.isEmpty && !app.isActive }
 }
 
 private struct HeldApp {
@@ -127,6 +127,8 @@ final class MixerStore {
     private(set) var launchAtLogin = false
     private(set) var loginNeedsApproval = false
     private(set) var loginError: String?
+    /// Counts login status reads, so a slow one can't overwrite a newer one.
+    @ObservationIgnored private var loginRead = 0
     var showOnlyPlaying = UserDefaults.standard.bool(forKey: playingKey) {
         didSet { UserDefaults.standard.set(showOnlyPlaying, forKey: Self.playingKey) }
     }
@@ -177,18 +179,18 @@ final class MixerStore {
     var rows: [MixerRow] {
         var result: [MixerRow] = []
         let live = sortedApps.filter { !isIgnored($0.id) }
-        let playing = live.filter(\.isPlaying)
+        let playing = live.filter(\.isActive)
         result.append(contentsOf: playing.map { MixerRow(app: $0) })
 
         var seen = Set(playing.map(\.id))
         let callPlaying = playing.contains { CallAttribution.isCallApp($0.id) || CallAttribution.isCallService($0.id) }
         if callPlaying {
-            for app in live where !app.isPlaying && CallAttribution.isCallApp(app.id) && !seen.contains(app.id) {
+            for app in live where !app.isActive && CallAttribution.isCallApp(app.id) && !seen.contains(app.id) {
                 result.append(MixerRow(app: app))
                 seen.insert(app.id)
             }
         }
-        for app in live where !app.isPlaying && pinnedKeys.contains(app.id) {
+        for app in live where !app.isActive && pinnedKeys.contains(app.id) {
             result.append(MixerRow(app: app))
             seen.insert(app.id)
         }
@@ -213,7 +215,7 @@ final class MixerStore {
         }
 
         if !showOnlyPlaying {
-            for app in live where !app.isPlaying && !seen.contains(app.id) {
+            for app in live where !app.isActive && !seen.contains(app.id) {
                 result.append(MixerRow(app: app))
             }
         }
@@ -478,7 +480,7 @@ final class MixerStore {
 
     private func syncApps() {
         let apps = monitor.apps
-        let previous = Dictionary(uniqueKeysWithValues: sortedApps.map { ($0.id, $0.isPlaying) })
+        let previous = Dictionary(uniqueKeysWithValues: sortedApps.map { ($0.id, $0.isActive) })
         let current = Set(apps.map(\.id))
         for key in previous.keys where !current.contains(key) {
             engine.remove(key: key)
@@ -490,7 +492,7 @@ final class MixerStore {
         }
         revision += 1
         for app in apps {
-            if previous[app.id] != app.isPlaying { recency[app.id] = revision }
+            if previous[app.id] != app.isActive { recency[app.id] = revision }
             if isIgnored(app.id) {
                 engine.remove(key: app.id)
                 continue
@@ -498,7 +500,7 @@ final class MixerStore {
             apply(settings[app.id] ?? AppSettings(), to: app)
         }
         sortedApps = apps.sorted { lhs, rhs in
-            if lhs.isPlaying != rhs.isPlaying { return lhs.isPlaying }
+            if lhs.isActive != rhs.isActive { return lhs.isActive }
             let left = recency[lhs.id, default: 0]
             let right = recency[rhs.id, default: 0]
             if left != right { return left > right }
@@ -506,7 +508,7 @@ final class MixerStore {
         }
         refreshHolds()
         // An app that just started playing may also become the now-playing app.
-        if menuListReady, Set(previous.filter(\.value).keys) != Set(apps.filter(\.isPlaying).map(\.id)) {
+        if menuListReady, Set(previous.filter(\.value).keys) != Set(apps.filter(\.isActive).map(\.id)) {
             media.refreshAfterPlaybackChange()
         }
     }
@@ -587,7 +589,7 @@ final class MixerStore {
         // A browser can take a few seconds to register after its audio starts.
         media.refreshLater { [weak self] in
             guard let self else { return false }
-            return self.sortedApps.contains { $0.isPlaying && !self.media.supports($0) }
+            return self.sortedApps.contains { $0.isActive && !self.media.supports($0) }
         }
         refreshHolds()
         refreshLoginStatus()
@@ -608,24 +610,39 @@ final class MixerStore {
         monitor.setMenuOpen(false)
     }
 
-    func refreshLoginStatus() {
-        let status = SMAppService.mainApp.status
+    /// The status comes from another process, so it is read off the main thread: opening the mixer waited on it.
+    private func refreshLoginStatus() {
+        loginRead += 1
+        let read = loginRead
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let status = SMAppService.mainApp.status
+            DispatchQueue.main.async {
+                guard let self, self.loginRead == read else { return }
+                self.showLoginStatus(status)
+            }
+        }
+    }
+
+    private func showLoginStatus(_ status: SMAppService.Status) {
         launchAtLogin = status == .enabled
         loginNeedsApproval = status == .requiresApproval
     }
 
-    func setLaunchAtLogin(_ enabled: Bool) {
+    func toggleLaunchAtLogin() {
         loginError = nil
         do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
+            // The row may not have the status yet just after the mixer opens, so ask.
+            if SMAppService.mainApp.status == .enabled {
                 try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
             }
         } catch {
             loginError = error.localizedDescription
         }
-        refreshLoginStatus()
+        // Read now, not later: a second click must see what the first one did.
+        loginRead += 1
+        showLoginStatus(SMAppService.mainApp.status)
     }
 
     func shutdown() {
@@ -668,7 +685,7 @@ final class MixerStore {
             }
             let app = live[key]
             let running = appIsRunning(key: key, pid: app?.pid ?? info.pid)
-            let playing = app?.isPlaying == true
+            let playing = app?.isActive == true
             if playing {
                 // Resume after a mixer pause: the row is live again, so stop holding it.
                 // Right after Pause, Spotify can still report playing for a couple of seconds.

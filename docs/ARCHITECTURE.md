@@ -79,6 +79,12 @@ to the user-facing app that is *responsible* for it:
 
 Our own process is always excluded. System daemons with no `.regular` owner are hidden.
 
+Chromium browsers and Electron apps open no audio stream for a video that starts muted, so Core Audio reports
+nothing. While the mixer is open, `VideoLocks` reads the system's sleep-lock list (`IOPMCopyAssertionsByProcess`,
+no permission) and lists the app holding a playing-video lock. Such an app has `hasVideo` but not `isPlaying`:
+its level is only saved, and no tap starts until it makes sound. Safari and AVPlayer keep their audio
+stream running while muted, so they need none of this. A muted video that is hidden or small holds no lock.
+
 Per-app granularity is the limit: YouTube in Chrome and Spotify are separate (good), but two Chrome tabs share one slider.
 
 ## Module ownership and contracts
@@ -95,6 +101,7 @@ Sources/OrchardMix/
   Audio/CallMicrophone.swift     keeps Bluetooth headphones out of call quality
   Audio/AudioPermission.swift    TCC preflight/request for audio capture
   Audio/AudioProcessMonitor.swift discovery + grouping of process objects
+  Audio/VideoLocks.swift         apps playing a video that started muted
   Model/MixerStore.swift         observable state, persistence, glue
   UI/*.swift                     SwiftUI menu content
 ```
