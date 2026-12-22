@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if QuitConfirmation.skip { return .terminateNow }
+        if QuitConfirmation.skip || QuitConfirmation.systemIsEndingSession { return .terminateNow }
         return QuitConfirmation.confirm() ? .terminateNow : .terminateCancel
     }
 
@@ -56,6 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum QuitConfirmation {
     static var skip = false
     private static var prompting = false
+
+    /// Logout, restart and shutdown also ask apps to quit. A prompt then would hold them up.
+    /// Those requests carry a reason; Command-Q and the settings item don't.
+    @MainActor static var systemIsEndingSession: Bool {
+        let reason = AEKeyword(kAEQuitReason)
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        return event.attributeDescriptor(forKeyword: reason) != nil || event.paramDescriptor(forKeyword: reason) != nil
+    }
 
     @MainActor static func confirm() -> Bool {
         if prompting { return false }

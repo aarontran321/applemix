@@ -12,8 +12,9 @@ itself only changes gain. A route that is no longer needed is released after a 3
 (`AudioEngine.idleGrace`). A leftover 100% tap is never rebuilt: a process or device change drops
 it so the app plays directly. If a running tap stops receiving IO callbacks, or keeps clocking
 while writing silence, the engine drops it so the muted app plays directly. A failed start or
-stall stays held across process refreshes, device and sample-rate changes, helper churn, and
-menu-open retry.
+stall stays held across process refreshes, helper churn, and menu-open retry. The exception is a hold
+less than 10 s old when its device or sample rate changes: that change is what broke it, so the route
+gets one fresh start (`AudioEngine.releaseRecentHold`).
 
 A route is:
 
@@ -86,6 +87,7 @@ Sources/AppleMix/
   Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain + EQ (Engine worker)
   Audio/AudioEngine.swift        key → ProcessTap registry, device-change rebuild (Engine worker)
   Audio/OutputDevice.swift       default output device name + system volume    (Engine worker)
+  Audio/CallMicrophone.swift     keeps Bluetooth headphones out of call quality
   Audio/AudioPermission.swift    TCC preflight/request for audio capture       (lead)
   Audio/AudioProcessMonitor.swift discovery + grouping of process objects      (UI worker)
   Model/MixerStore.swift         observable state, persistence, glue           (UI worker)
@@ -165,8 +167,17 @@ final class AudioProcessMonitor {
 - **A grant applies to processes launched after it.** Taps created before the grant stay attenuated, so the
   app relaunches itself once when permission is first granted.
 - **Bluetooth:** tap drift compensation is off for Bluetooth outputs (tap and output share the BT clock;
-  compensation causes periodic crackle). When the output's nominal sample rate changes (A2DP ↔ hands-free
-  as a call starts/ends) every route is rebuilt, because a running aggregate can't follow a rate change.
+  compensation causes periodic crackle). They only share it while that output is also the default, where the
+  tapped app itself plays. An app sent to Bluetooth from another default keeps compensation on.
+  When the nominal sample rate of a route's output **or of the default output** changes (A2DP ↔ hands-free
+  as a call starts/ends) the route is rebuilt, because a running aggregate can't follow a rate change.
+  Rate changes come in bursts, so the rebuild waits 0.3 s for them to settle.
+- **Call quality is a Bluetooth limit, not a routing bug.** Opening a headset's microphone moves the headset to a
+  16–24 kHz profile for every app. No tap or EQ can undo that. The way out is to not open that microphone, so
+  `CallMicrophone` can make the Mac's own microphone the default input (opt-in, restored on turn-off, on quit
+  and while the lid is closed). A call app with its own microphone choice ignores the default input.
+- **A mixdown tap's format is not the callback's rate.** It can report 48 kHz while the device runs at 24 kHz.
+  Read the aggregate's nominal rate instead (the EQ needs it).
 - **Hardware inputs** of the output device are marked unused (`kAudioDevicePropertyIOProcStreamUsage`) so the
   route never counts as microphone use.
 - **Calls:** FaceTime/Phone audio is played by `avconferenced` (Continuity calls may also use `callservicesd`).

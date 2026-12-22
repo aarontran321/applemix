@@ -6,12 +6,24 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-22
+
+### Calls
+- **Keep Bluetooth headphones at full quality during calls.** Turn on **Use Mac Mic with Bluetooth** in settings and calls use the Mac's microphone, so the headphones don't drop to call quality. The mixer offers this when it sees it happening.
+- An app sent to a different output is rebuilt when a call changes the headphones' sample rate. Before, only apps playing on the headphones were.
+- An app sent to Bluetooth headphones while the Mac plays elsewhere no longer drifts out of step, which could crackle.
+- An app whose volume route broke as a call started gets it back once the headphones settle, instead of staying at full volume.
+- Higher-quality resampling when an app and its output run at different rates.
+
+### Mixer
+- A new look: a see-through panel that takes its colour from your desktop, with a light card for each app and thinner sliders.
 - The percent beside each slider is a readout. Drag the slider to set volume, or type a number then Return. Clicking the percent does nothing, and a value over 100 is ignored.
 - A failed audio route shows its sentence on the app row and dims the slider.
 - Pausing or muting an app from the mixer keeps its row, with play, so you can resume there. The row leaves after it has been idle for a while, or when the app quits. Apps that stop on their own do not stay. Ignore still hides the app.
-- Mixer rows do not show a peak meter. A 100% app has no tap, so a meter cannot appear on every row without tapping just to draw one.
-- AppleMix is MIT licensed.
 - FaceTime and Phone each keep their own mixer row. A live call stays on the app that owns it, and Zoom, Teams, and other call apps keep their own rows.
+
+### Fixed
+- AppleMix no longer holds up logging out, restarting or shutting down with its quit prompt.
 
 ## [0.1.0] — 2026-12-19
 

@@ -64,6 +64,7 @@ final class MixerStore {
     private var outputDevices: OutputDevices?
     let bluetooth = BluetoothDevices()
     let media = MediaControls()
+    let callMicrophone = CallMicrophone()
     private static let settingsKey = "appSettings"
     private static let playingKey = "showOnlyPlaying"
     private static let ignoredKey = "ignoredApps"
@@ -497,6 +498,7 @@ final class MixerStore {
         monitor.setMenuOpen(true)
         syncDevices()
         bluetooth.setMenuOpen(true)
+        callMicrophone.setMenuOpen(true)
         bluetooth.refresh()
         media.refresh()
         refreshHolds()
@@ -508,6 +510,7 @@ final class MixerStore {
     /// and drop connect errors.
     func menuClosed() {
         bluetooth.setMenuOpen(false)
+        callMicrophone.setMenuOpen(false)
         outputDevices = nil
         monitor.setIdleWatch(keysNeedingTap())
         monitor.setMenuOpen(false)
@@ -536,6 +539,7 @@ final class MixerStore {
     func shutdown() {
         bluetooth.setMenuOpen(false)
         monitor.stop()
+        callMicrophone.stop()
         outputDevices?.onChange = nil
         outputDevices = nil
         output.onChange = nil

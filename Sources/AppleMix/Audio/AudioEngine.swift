@@ -14,6 +14,9 @@ final class AudioEngine {
         var unity = false
         var deviceName: String?
         var output = AudioObjectID(kAudioObjectUnknown)
+        /// Default output when the route was built. The app itself plays there, so the tap follows
+        /// that device's clock even when the route sends the app somewhere else.
+        var source = AudioObjectID(kAudioObjectUnknown)
     }
 
     private var mixes: [String: Mix] = [:]
@@ -26,14 +29,20 @@ final class AudioEngine {
     private var lastCopies: [String: UInt32] = [:]
     /// Consecutive watchdog ticks with no new callback, or with callbacks that wrote silence.
     private var stallTicks: [String: Int] = [:]
-    /// Keys whose tap failed or stalled. Held untapped so the app plays directly until the mix changes.
-    private var stalled: Set<String> = []
+    /// Keys whose tap failed or stalled, and when. Held untapped so the app plays directly until the
+    /// mix changes, or the device change that broke the route finishes (`releaseRecentHold`).
+    private var stalled: [String: TimeInterval] = [:]
     private var watchdog: DispatchWorkItem?
     private static let watchdogInterval: TimeInterval = 1
     /// Two missed seconds after the route had been clocking.
     private static let stallLimit = 2
     private let outputs = OutputDevices()
     private var rateListeners: [AudioObjectID: (listener: AudioListener, rate: Double)] = [:]
+    /// Devices whose rate moved since the last rebuild. A call starting on Bluetooth changes the rate
+    /// several times in a row; rebuilding once it settles avoids a mute per step.
+    private var changedRates: Set<AudioObjectID> = []
+    private var rateRebuild: DispatchWorkItem?
+    private static let rateSettle: TimeInterval = 0.3
     private(set) var errors: [String: String] = [:]
     var onChange: (() -> Void)?
 
@@ -63,9 +72,9 @@ final class AudioEngine {
             remove(key: key)
             return
         }
-        if stalled.contains(key) {
+        if stalled[key] != nil {
             // A failed or stalled tap already dropped. Leave the app playing directly until
-            // the user changes this row's mix. Helper churn, device changes, and menu-open
+            // the user changes this row's mix. Helper churn, unrelated device changes, and menu-open
             // retry must not mute the app again.
             if plan == .unity {
                 remove(key: key)
@@ -78,10 +87,11 @@ final class AudioEngine {
                previous.deviceUID == mix.deviceUID, previous.eq == mix.eq {
                 mix.deviceName = previous.deviceName
                 mix.output = previous.output
+                mix.source = previous.source
                 mixes[key] = mix
                 return
             }
-            stalled.remove(key)
+            stalled[key] = nil
         }
         if plan == .unity {
             if !playing {
@@ -118,7 +128,7 @@ final class AudioEngine {
     func prepare(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
                  boost: Float, deviceUID: String?, eq: EQSettings, playing: Bool) {
         guard playing, taps[key] == nil, !processObjectIDs.isEmpty else { return }
-        guard !stalled.contains(key) else { return }
+        guard stalled[key] == nil else { return }
         let value = min(1, max(0, volume))
         idleRemovals.removeValue(forKey: key)?.cancel()
         route(key: key, mix: Mix(processes: Set(processObjectIDs),
@@ -140,6 +150,7 @@ final class AudioEngine {
         }
         var mix = Mix(processes: processes, gain: 1, deviceUID: nil, eq: eq, unity: true)
         mix.output = previous.output
+        mix.source = previous.source
         mix.deviceName = previous.deviceName
         mixes[key] = mix
         tap.setGain(1)
@@ -152,10 +163,11 @@ final class AudioEngine {
     }
 
     private func route(key: String, mix: Mix, rebuild: Bool = false) {
-        if stalled.contains(key) { return }
+        if stalled[key] != nil { return }
         var mix = mix
         let selected = outputs.devices.first { $0.uid == mix.deviceUID }
         mix.output = selected?.id ?? outputs.defaultID
+        mix.source = outputs.defaultID
         var warning: String?
         if let uid = mix.deviceUID {
             if let selected {
@@ -167,8 +179,16 @@ final class AudioEngine {
             }
         }
         let previous = mixes.updateValue(mix, forKey: key)
-        if previous?.output != mix.output { syncRateListeners() }
+        if previous?.output != mix.output || previous?.source != mix.source { syncRateListeners() }
+        guard mix.output != kAudioObjectUnknown else {
+            // Mid-switch the default can be missing for a moment. Let the app play directly and
+            // build the route when the device list settles, instead of failing it for good.
+            dropTap(key: key)
+            errors[key] = nil
+            return
+        }
         if !rebuild, let previous, previous.processes == mix.processes, previous.output == mix.output,
+           previous.source == mix.source,
            let tap = taps[key] {
             if previous.gain != mix.gain { tap.setGain(mix.gain) }
             if previous.eq != mix.eq { tap.setEQ(mix.eq) }
@@ -187,7 +207,7 @@ final class AudioEngine {
         lastCallbacks[key] = nil
         lastCopies[key] = nil
         stallTicks[key] = nil
-        stalled.remove(key)
+        stalled[key] = nil
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
         if taps.isEmpty { stopWatchdog() }
@@ -204,6 +224,9 @@ final class AudioEngine {
         lastCopies.removeAll()
         stallTicks.removeAll()
         stalled.removeAll()
+        rateRebuild?.cancel()
+        rateRebuild = nil
+        changedRates.removeAll()
         stopWatchdog()
         if !errors.isEmpty {
             errors.removeAll()
@@ -214,7 +237,11 @@ final class AudioEngine {
     private func outputsChanged() {
         let oldErrors = errors
         for (key, mix) in mixes {
-            if stalled.contains(key) { continue }
+            if stalled[key] != nil {
+                let output = outputs.devices.first { $0.uid == mix.deviceUID }?.id ?? outputs.defaultID
+                let moved = output != mix.output || outputs.defaultID != mix.source
+                guard moved, output != kAudioObjectUnknown, releaseRecentHold(key) else { continue }
+            }
             if mix.unity {
                 // A leftover 100% tap must not be rebuilt onto the new device.
                 dropTap(key: key)
@@ -229,7 +256,7 @@ final class AudioEngine {
     }
 
     private func syncRateListeners() {
-        let used = Set(mixes.values.map(\.output))
+        let used = Set(mixes.values.flatMap { [$0.output, $0.source] })
         rateListeners = rateListeners.filter { used.contains($0.key) }
         for id in used where id != kAudioObjectUnknown && rateListeners[id] == nil {
             if let listener = AudioListener(id, kAudioDevicePropertyNominalSampleRate, onChange: { [weak self] in
@@ -247,9 +274,22 @@ final class AudioEngine {
               let rate = try? id.getProperty(kAudioDevicePropertyNominalSampleRate, default: 0.0),
               rate > 0, rate != previous.rate else { return }
         rateListeners[id]?.rate = rate
+        changedRates.insert(id)
+        rateRebuild?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.rebuildAfterRateChange() }
+        rateRebuild = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rateSettle, execute: work)
+    }
+
+    /// Rebuild every route that plays to, or is captured from, a device whose rate moved. Music sent
+    /// to the speakers is still captured on the headphones' clock when those are the default.
+    private func rebuildAfterRateChange() {
+        rateRebuild = nil
+        let changed = changedRates
+        changedRates.removeAll()
         let oldErrors = errors
-        for (key, mix) in mixes where mix.output == id {
-            if stalled.contains(key) { continue }
+        for (key, mix) in mixes where changed.contains(mix.output) || changed.contains(mix.source) {
+            if stalled[key] != nil, !releaseRecentHold(key) { continue }
             if mix.unity {
                 dropTap(key: key)
                 mixes[key] = nil
@@ -258,6 +298,16 @@ final class AudioEngine {
             route(key: key, mix: mix, rebuild: true)
         }
         if errors != oldErrors { onChange?() }
+    }
+
+    /// A route that broke just before its device changed was broken by that change, so give it one
+    /// fresh start. Older holds stay: retrying those would mute the app again for nothing.
+    private func releaseRecentHold(_ key: String) -> Bool {
+        guard let since = stalled[key],
+              MixRoute.retriesHeldRoute(heldFor: ProcessInfo.processInfo.systemUptime - since) else { return false }
+        stalled[key] = nil
+        routeAttempts[key] = nil
+        return true
     }
 
     private var requestingPermission = false
@@ -277,7 +327,9 @@ final class AudioEngine {
             return
         }
         do {
-            let tap = try ProcessTap(processes: mix.processes, output: mix.output, gain: mix.gain, eq: mix.eq)
+            let tap = try ProcessTap(processes: mix.processes, output: mix.output,
+                                     sharesClock: mix.output == mix.source && mix.output.isBluetooth,
+                                     gain: mix.gain, eq: mix.eq)
             taps[key] = tap
             lastCallbacks[key] = tap.callbackCount
             lastCopies[key] = tap.copiedCount
@@ -357,7 +409,7 @@ final class AudioEngine {
     /// Drop the tap and keep the mix held so the next refresh cannot mute the app again.
     private func hold(key: String, error: String) {
         dropTap(key: key)
-        stalled.insert(key)
+        stalled[key] = ProcessInfo.processInfo.systemUptime
         errors[key] = error
         if taps.isEmpty { stopWatchdog() }
         onChange?()
@@ -395,7 +447,7 @@ final class AudioEngine {
     /// so opening the mixer cannot mute the app again.
     func retryFailed() {
         let oldErrors = errors
-        for (key, mix) in mixes where taps[key] == nil && !stalled.contains(key) {
+        for (key, mix) in mixes where taps[key] == nil && stalled[key] == nil {
             route(key: key, mix: mix)
         }
         if errors != oldErrors { onChange?() }
