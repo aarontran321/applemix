@@ -41,18 +41,19 @@ struct DeviceMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 Image(systemName: selected?.symbol ?? "speaker.wave.2")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.primary)
-                    .frame(width: Layout.icon)
+                    .frame(width: Layout.headerIcon)
                 Text(name)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.9), radius: 1.6, y: 0.5)
+                    .legibleOnGlass()
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
+                    .padding(.trailing, 4)
+                Image(systemName: "arrowtriangle.down.fill")
+                    .font(.system(size: 5))
                     .foregroundStyle(.secondary)
             }
             .padding(.trailing, 8)
@@ -81,7 +82,7 @@ struct BluetoothStatus: View {
                 if bluetooth.connecting.contains(device.id) {
                     ProgressView()
                         .controlSize(.mini)
-                        .frame(width: Layout.icon)
+                        .frame(width: Layout.headerIcon)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Connecting to \(device.name)…")
                             .foregroundStyle(.secondary)
@@ -91,7 +92,7 @@ struct BluetoothStatus: View {
                 } else if let error = bluetooth.errors[device.id] {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                        .frame(width: Layout.icon)
+                        .frame(width: Layout.headerIcon)
                     Text("\(device.name): \(error)")
                         .foregroundStyle(.secondary)
                 }
@@ -141,7 +142,7 @@ struct AppOutputButton: View {
             }
         } label: {
             Image(systemName: uid == nil ? "display" : (selected?.symbol ?? "speaker.wave.2"))
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 10, weight: .regular))
                 .foregroundStyle(uid == nil ? AnyShapeStyle(.secondary) : (known ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)))
                 .frame(width: 20, height: Layout.line)
                 .contentShape(Rectangle())

@@ -22,6 +22,7 @@ open build/AppleMix.app
 
 ## Release
 
+- Signing and notarization secrets: `docs/RELEASING.md`.
 - The version lives only in `Resources/Info.plist`. Note each change under `## [Unreleased]` in `CHANGELOG.md`.
 - `Tools/release.sh [patch|minor|major|X.Y.Z]` on a clean, current `main`: tests, bumps Info.plist and
   `Casks/applemix.rb`, dates the changelog, commits `chore: release X.Y.Z`, tags `vX.Y.Z`, pushes.
@@ -37,9 +38,10 @@ open build/AppleMix.app
 |---|---|
 | `Audio/ProcessTap.swift` | One app's route: tap (`.mutedWhenTapped`) → private aggregate → gain IOProc (+ soft limiter, optional 10-band EQ). Realtime code: no allocations/locks in the IO block; EQ coefficients are swapped in between callbacks. |
 | `AppleMixCore/EQ.swift` | Curve, presets, biquad coefficients, and the unity-route rule (off/flat and silent apps stay untapped). |
-| `Audio/AudioEngine.swift` | key → route registry; apps at 100% stay untapped; leftover 100% taps are never rebuilt; failed starts and stalled taps stay held; a slider grab builds the route so the drag is a gain change; rebuild on device/rate change; permission gating; stall watchdog. |
+| `Audio/AudioEngine.swift` | key → route registry; apps at 100% stay untapped; leftover 100% taps are never rebuilt; failed starts and stalled taps stay held, unless the device change that broke them just finished; a slider grab builds the route so the drag is a gain change; rebuild on device/rate change; permission gating; stall watchdog. |
 | `Audio/AudioProcessMonitor.swift` | Core Audio process objects → user-facing apps (responsibility PID, parent walk, bundle prefix, `avconferenced` → FaceTime and Phone, each with its own row). |
 | `Audio/OutputDevice(s).swift` | Default output volume/mute; output device list and switching. |
+| `Audio/CallMicrophone.swift` | Optional: default input → the Mac's microphone, so Bluetooth headphones stay out of call quality. Rule in `AppleMixCore/CallMicrophoneRule.swift`. |
 | `Audio/BluetoothDevices.swift` | Paired-but-disconnected AirPods/headphones; connect from the menu. |
 | `Audio/AudioPermission.swift` | TCC preflight/request (SPI via dlsym); relaunch once after grant. |
 | `Audio/CoreAudioUtils.swift` | Property helpers + `AudioListener` (C-proc listener: block listeners can't be reliably removed). |

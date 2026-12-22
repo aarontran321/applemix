@@ -26,4 +26,4 @@ app's sound at the level you choose, so these matter most:
 - Anything that lets another process use AppleMix's audio-capture permission,
   for example by attaching to it or loading code into it.
 - AppleMix keeping or sending anything about you beyond its own settings
-  described in the [README](README.md#security-and-privacy).
+  described in the [README](README.md#privacy).

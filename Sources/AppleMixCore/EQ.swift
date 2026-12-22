@@ -98,6 +98,14 @@ public enum MixRoute: Equatable {
         started && currentCallbacks != previousCallbacks && currentCopies == previousCopies
     }
 
+    /// A Bluetooth call switch takes a few seconds and can stall a route before the new rate or
+    /// device is announced. Only a route held that recently is worth starting again.
+    public static let heldRouteRetryWindow: TimeInterval = 10
+
+    public static func retriesHeldRoute(heldFor: TimeInterval) -> Bool {
+        heldFor >= 0 && heldFor <= heldRouteRetryWindow
+    }
+
     public static func plan(volume: Float, muted: Bool, boost: Float, deviceUID: String?,
                             eq: EQSettings, playing: Bool) -> MixRoute {
         let volumeUnity = !muted && volume >= 1 && boost == 1 && deviceUID == nil

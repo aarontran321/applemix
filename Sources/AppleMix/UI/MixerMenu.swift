@@ -15,7 +15,7 @@ enum MixerMenuLayout {
     static var labelInset: CGFloat { inset + check + gap }
 }
 
-/// Shared dropdown for the mixer. Same glass plate as the panel, grouped rows, no rim.
+/// Shared dropdown for the mixer. Same blur as the panel, more opaque, grouped rows, no rim.
 struct MixerMenu<Label: View, Content: View>: View {
     var minWidth: CGFloat = 176
     var alignment: MixerMenuAlignment = .trailing
@@ -158,7 +158,7 @@ private struct MixerMenuPlate<Content: View>: View {
         }
         .padding(MixerMenuLayout.platePadding)
         .frame(minWidth: minWidth, alignment: .leading)
-        .floatingMenuPanel(cornerRadius: 16)
+        .floatingMenuPanel(cornerRadius: GlassStyle.menuRadius)
     }
 }
 
@@ -187,7 +187,7 @@ private struct MixerMenuAnchorReader: NSViewRepresentable {
     }
 }
 
-/// Hosting view that stays transparent so the glass can sample what is behind the panel.
+/// Hosting view that stays transparent so the blur can sample what is behind the panel.
 private final class ClearHostingView<Content: View>: NSHostingView<Content> {
     override var isOpaque: Bool { false }
 
@@ -316,7 +316,8 @@ final class MixerMenuPresenter {
 
     /// Borderless panels can still keep a rectangular window shadow on the frame view.
     private static func clearRectangularShadow(in view: NSView?) {
-        guard let view else { return }
+        // Our blur manages its own layers and casts no shadow.
+        guard let view, !(view is DesktopBackdropView) else { return }
         view.wantsLayer = true
         view.layer?.shadowOpacity = 0
         view.layer?.shadowRadius = 0

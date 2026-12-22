@@ -28,7 +28,9 @@ final class ProcessTap {
     private let delayR = UnsafeMutablePointer<Float>.allocate(capacity: EQMath.delayCapacity)
     private var sampleRate: Double = 48_000
 
-    init(processes: Set<AudioObjectID>, output: AudioObjectID, gain: Float, eq: EQSettings) throws {
+    /// `sharesClock` is true when the tapped app already plays to `output` and that device is Bluetooth.
+    init(processes: Set<AudioObjectID>, output: AudioObjectID, sharesClock: Bool,
+         gain: Float, eq: EQSettings) throws {
         target.initialize(to: gain)
         current.initialize(to: gain)
         callbacks.initialize(to: 0)
@@ -56,11 +58,12 @@ final class ProcessTap {
               format.mBitsPerChannel == 32, format.mChannelsPerFrame > 0 else {
             throw AudioError("Unsupported audio tap format")
         }
-        if format.mSampleRate >= 1 { sampleRate = format.mSampleRate }
 
         // Tap drift compensation must be off when the tap and the output share a clock: on
         // Bluetooth both follow the BT clock, and compensating against the ~50 ppm offset makes the
-        // HAL insert/drop samples periodically (audible crackle). Wired/USB outputs keep it on.
+        // HAL insert/drop samples periodically (audible crackle). Everything else keeps it on,
+        // including an app sent to Bluetooth while the default output is another device: those are
+        // two clocks, and in a call often two sample rates.
         let configuration: [String: Any] = [
             kAudioAggregateDeviceNameKey: "AppleMix",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -70,12 +73,18 @@ final class ProcessTap {
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
             kAudioAggregateDeviceTapListKey: [[
                 kAudioSubTapUIDKey: tapUID,
-                kAudioSubTapDriftCompensationKey: output.isBluetooth ? 0 : 1
+                kAudioSubTapDriftCompensationKey: sharesClock ? 0 : 1,
+                kAudioSubTapDriftCompensationQualityKey: kAudioAggregateDriftCompensationHighQuality
             ]],
             kAudioAggregateDeviceTapAutoStartKey: 1
         ]
         try checkAudio(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregateID),
                        "Could not create audio output route")
+        // The callback runs at the aggregate's rate. A mixdown tap's own format can claim 48 kHz
+        // while a call has the device at 24 kHz.
+        if let rate = try? aggregateID.getProperty(kAudioDevicePropertyNominalSampleRate, default: 0.0), rate >= 1 {
+            sampleRate = rate
+        }
 
         // Route to the device's configured stereo pair (1-based; e.g. 3/4 on some interfaces).
         // The aggregate has a single output sub-device, so its channel numbering matches.
