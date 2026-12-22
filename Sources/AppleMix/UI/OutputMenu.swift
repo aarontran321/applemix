@@ -106,13 +106,13 @@ struct BluetoothStatus: View {
 struct AppOutputButton: View {
     let store: MixerStore
     let app: AudioApp
+    @State private var hovering = false
 
     var body: some View {
-        let settings = store.settings(for: app)
-        let uid = settings.deviceUID
+        let uid = store.options(for: app).deviceUID
         let selected = store.outputs.first { $0.uid == uid }
         let known = selected != nil
-        MixerMenu(minWidth: 220, alignment: .leading) {
+        MixerMenu(minWidth: 220, alignment: .trailing) {
             MixerMenuGroup {
                 MixerMenuRow(
                     title: "System Default",
@@ -123,7 +123,7 @@ struct AppOutputButton: View {
                     store.setDevice(nil, for: app)
                 }
                 if uid != nil, !known {
-                    MixerMenuRow(title: "Disconnected Output", checked: true, enabled: false, kind: .choice) {}
+                    MixerMenuRow(title: "Disconnected Output", symbol: "exclamationmark.triangle", checked: true, enabled: false, kind: .choice) {}
                 }
             }
             MixerMenuGroup {
@@ -140,11 +140,10 @@ struct AppOutputButton: View {
             }
         } label: {
             Image(systemName: uid == nil ? "display" : (selected?.symbol ?? "speaker.wave.2"))
-                .font(.system(size: 10, weight: .regular))
-                .foregroundStyle(uid == nil ? AnyShapeStyle(Ink.secondary) : (known ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)))
-                .frame(width: 20, height: Layout.line)
-                .contentShape(Rectangle())
+                .foregroundStyle(uid == nil || known ? AnyShapeStyle(Ink.primary) : AnyShapeStyle(.orange))
+                .rowButton(hovering: hovering)
         }
+        .onHover { hovering = $0 }
         .help(uid == nil ? "System Default" : "Plays through \(selected?.name ?? "a disconnected output")")
         .accessibilityLabel("\(app.name) output")
         .accessibilityValue(selected?.name ?? "System Default")

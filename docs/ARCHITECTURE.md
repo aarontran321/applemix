@@ -82,7 +82,8 @@ Per-app granularity is the limit: YouTube in Chrome and Spotify are separate (go
 ```
 Sources/AppleMixCore/EQ.swift    10-band curve, presets, biquad math, unity rule
 Sources/AppleMix/
-  App/AppleMixApp.swift          @main, MenuBarExtra(.window), lifecycle      (lead)
+  App/AppleMixApp.swift          @main, app delegate, lifecycle               (lead)
+  App/MixerPanel.swift           menu bar icon and mixer window
   Audio/CoreAudioUtils.swift     typed AudioObject property get/set helpers    (Engine worker)
   Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain + EQ (Engine worker)
   Audio/AudioEngine.swift        key → ProcessTap registry, device-change rebuild (Engine worker)
@@ -152,6 +153,9 @@ final class AudioProcessMonitor {
 
 ## Lightweight rules
 
+- A drag must redraw only the slider and its percent (`LevelLine`, `OutputTile`). Rows read `store.options(for:)`, which leaves
+  the level out; reading `settings(for:)` in a row rebuilds its menus and buttons on every tick (about twice the CPU).
+- The system slider never reads the volume back after setting it. That read waits on coreaudiod and was most of its drag cost.
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications. With the menu closed, process-list and device-list listeners exist only for apps that are not at 100%. Login status is read when the menu opens.
 - No audio work for apps that aren't playing, and none for an app at 100% (a leftover route is released 30 s after playback stops or the mix returns to 100%).
 - Pausing or muting from the mixer holds that row for 30 s of silence, or until the app quits. A one-shot drop is scheduled; there is no repeating timer. Apps that stop on their own are not held.
@@ -199,6 +203,12 @@ final class AudioProcessMonitor {
   It is per process, so apps routed through AppleMix are not ducked during calls.
 - A process tap can't observe audio that another process re-plays from a tap (feedback protection), so
   verify routes by measuring inside the IO callback, not by tapping AppleMix itself.
+- **Screen shares send the original volume.** For a FaceTime share, `replayd` makes its own process tap on the shared
+  apps (`SCAudioCaptureSession newAudioTap… includedPidsList`), and a tap hears an app before our gain. Our replay
+  belongs to our pid, which isn't on that list. No public API changes what another process's tap hears.
+- **Why not set the app's own volume instead?** It would cost nothing while playing and carry into screen shares; a route
+  costs about 2.5% of one core. But only Spotify and Music accept it. Browser tabs would need scripts run in the user's
+  pages, and an Apple Event permission check to a running Spotify has been seen to hang. So every app uses the route.
 - **`IsRunningOutput` does not notify for Spotify.** The value still flips (about 2.5 s after pause, and
   immediately on play), but a listener on that property never fires, on global or output scope. The app then
   stays on "not playing" and a saved volume never starts a route. `kAudioProcessPropertyIsRunning` does

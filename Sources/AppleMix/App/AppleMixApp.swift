@@ -1,26 +1,17 @@
 import AppKit
-import SwiftUI
 
+/// Menu bar-only app (LSUIElement): a speaker icon in the menu bar that opens the per-app mixer.
 @main
 enum Main {
     static func main() {
         if CommandLine.arguments.contains(NowPlayingProbe.flag) { NowPlayingProbe.run() }
-        AppleMixApp.main()
-    }
-}
-
-/// Menu bar-only app (LSUIElement): a speaker icon in the menu bar that opens the per-app mixer.
-struct AppleMixApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-
-    var body: some Scene {
-        MenuBarExtra {
-            MixerView(store: delegate.store)
-        } label: {
-            Image(systemName: delegate.store.menuBarSymbol)
-                .accessibilityLabel("AppleMix volume mixer")
+        MainActor.assumeIsolated {
+            let app = NSApplication.shared
+            let delegate = AppDelegate()
+            app.delegate = delegate
+            // The app holds its delegate weakly.
+            withExtendedLifetime(delegate) { app.run() }
         }
-        .menuBarExtraStyle(.window)
     }
 }
 
@@ -29,6 +20,7 @@ struct AppleMixApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = MixerStore()
+    private var panel: MixerPanelController?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Single instance: a second launch exits, after giving a quitting instance (e.g. our own
@@ -40,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         for _ in 0..<20 where others() > 0 { Thread.sleep(forTimeInterval: 0.1) }
         if others() > 0 { exit(0) }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        panel = MixerPanelController(store: store)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
