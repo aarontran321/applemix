@@ -49,7 +49,7 @@ open build/AppleMix.app
 | `Model/MixerStore.swift` | Observable state, per-app settings persisted in UserDefaults (`appSettings` JSON). |
 | `UI/MixerView.swift` | Menu content. |
 | `UI/MixerDesign.swift` | Design system: grid, spacing, radii, fonts, tints. Views take their numbers from here. |
-| `UI/GlassPlate.swift` | The glass: `NSGlassEffectView` on macOS 26 (full effect only in the key window), blur before that. `EdgeGlow` keeps it from looking flat over plain windows. Darker, flatter and glossier looks were tried and rejected. |
+| `UI/GlassPlate.swift` | The glass: `NSGlassEffectView` on macOS 26 (full effect only in the key window), blur before that. `EdgeGlow` keeps it from looking flat over plain windows. Darker, flatter, glossier and thick-edged looks were tried and rejected. |
 | `App/MixerPanel.swift` | Menu bar icon and the window it opens. Not `MenuBarExtra`: its own glass stops ours from rendering. Check glass changes in this window, not a plain test window. |
 
 ## Verifying audio (how to test without ears)

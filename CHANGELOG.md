@@ -6,6 +6,9 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+### Mixer
+- The glass has a thin edge instead of a thick one, so over a white window it no longer looks like a white frame around a gray box.
+
 ## [0.1.2] — 2026-12-22
 
 ### Calls

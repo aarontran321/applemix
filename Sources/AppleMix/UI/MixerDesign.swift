@@ -101,14 +101,14 @@ enum Ink {
 
     /// Light gathered inside the edge. The system's glass only bends what is behind it, so over a plain
     /// window it looks flat without this.
-    static let glow: Double = 0.24
+    static let glow: Double = 0.10
 
     /// Gloss on tiles, chips and rows. Keep it faint: white over the panel fogs the glass.
     static let sheen: Double = 0.04
     /// Softer than the system's volume popup on purpose: at its strength, nested outlines look busy.
     static let rimLit: Double = 0.22
     static let tileRim: Double = 0.18
-    static let plateRim: Double = 0.35
+    static let plateRim: Double = 0.28
 
     /// Black over the older blur (before macOS 26), which is already dark.
     static let blurShade: Double = 0.06

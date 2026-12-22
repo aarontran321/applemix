@@ -8,10 +8,11 @@ enum EQFeature {
 }
 
 enum GlassMetrics {
-    /// Width of the edge left as bare glass.
-    static func rim(_ level: GlassLevel) -> CGFloat { level == .panel ? 13 : 5 }
+    /// Width of the edge left as bare glass. Keep it thin: at 13 it was a thick white frame around a gray
+    /// box over a white window, and looked smudged over text.
+    static func rim(_ level: GlassLevel) -> CGFloat { level == .panel ? 4 : 5 }
     /// Width of the light inside that edge.
-    static func glow(_ level: GlassLevel) -> CGFloat { level == .panel ? 14 : 5 }
+    static func glow(_ level: GlassLevel) -> CGFloat { level == .panel ? 4 : 5 }
 }
 
 /// Which surface a plate is. Dropdowns are more solid, so they read as a layer above the mixer.
