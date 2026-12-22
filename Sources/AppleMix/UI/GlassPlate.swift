@@ -25,12 +25,16 @@ extension View {
         }
     }
 
-    /// One rounded panel. Regular Liquid Glass is installed on the menu window so
-    /// the desktop stays faintly visible without reading as a clear sheet.
+    /// One rounded panel. MenuBarExtra glass plus a dark frost keep the desktop
+    /// only faintly present, so wallpaper shapes do not read through.
     /// No inner cards and no drawn rim.
     func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return self
+            .background {
+                shape.fill(Color.black.opacity(0.46))
+            }
+            .glassPlate(cornerRadius: cornerRadius)
             .clipShape(shape)
             .padding(GlassMetrics.shadowMargin)
     }
@@ -78,82 +82,22 @@ struct MenuWindowChrome: NSViewRepresentable {
                 frame.layer?.borderWidth = 0
                 frame.layer?.backgroundColor = NSColor.clear.cgColor
             }
-            Self.hideSystemGlass(in: content)
-            Self.installClearGlass(on: window, content: content, cornerRadius: 22)
+            Self.removeInstalledGlass(from: window)
             Self.hideGlassRim(in: window.contentView?.superview ?? content)
             Self.clipHairline(on: content, cornerRadius: 22)
-            if let glass = window.contentView?.superview?.subviews.first(where: {
-                $0.identifier?.rawValue == "applemix-clear-glass"
-            }) {
-                Self.clipHairline(on: glass, cornerRadius: 22)
-            }
             anchor.attach(to: window)
         }
     }
 
     func makeCoordinator() -> MenuWindowAnchor { MenuWindowAnchor() }
 
-    /// MenuBarExtra draws its own glass plate. Hide it so the mixer keeps one
-    /// regular glass surface.
-    private static func hideSystemGlass(in view: NSView) {
-        hideSystemGlass(in: view.layer)
-        view.subviews.forEach { hideSystemGlass(in: $0) }
-    }
-
-    private static func hideSystemGlass(in layer: CALayer?) {
-        guard let layer else { return }
-        let filters = layer.filters ?? []
-        let isGlass = filters.contains { String(describing: $0).localizedCaseInsensitiveContains("glassBackground") }
-        if isGlass {
-            layer.isHidden = true
-            layer.opacity = 0
-        }
-        layer.sublayers?.forEach { hideSystemGlass(in: $0) }
-    }
-
-    /// Regular Liquid Glass behind the mixer. Less translucent than clear glass,
-    /// so less of the desktop shows through.
-    private static func installClearGlass(on window: NSWindow, content: NSView, cornerRadius: CGFloat) {
-        guard let frame = content.superview else { return }
+    /// Drop the sibling clear/regular plate from the see-through pass so the
+    /// menu window's own glass is the one surface again.
+    private static func removeInstalledGlass(from window: NSWindow) {
         let glassID = NSUserInterfaceItemIdentifier("applemix-clear-glass")
-        if #available(macOS 26, *) {
-            let glass: NSGlassEffectView
-            if let existing = frame.subviews.first(where: { $0.identifier == glassID }) as? NSGlassEffectView {
-                glass = existing
-            } else {
-                glass = NSGlassEffectView(frame: content.frame)
-                glass.identifier = glassID
-                glass.style = .regular
-                let plate = NSView(frame: glass.bounds)
-                plate.wantsLayer = true
-                plate.layer?.backgroundColor = NSColor.clear.cgColor
-                glass.contentView = plate
-                frame.addSubview(glass, positioned: .below, relativeTo: content)
-            }
-            glass.style = .regular
-            glass.cornerRadius = cornerRadius
-            glass.frame = content.frame
-            glass.autoresizingMask = [.width, .height]
-            glass.contentView?.frame = glass.bounds
-            return
-        }
-        let effect: NSVisualEffectView
-        if let existing = frame.subviews.first(where: { $0.identifier == glassID }) as? NSVisualEffectView {
-            effect = existing
-        } else {
-            effect = NSVisualEffectView(frame: content.frame)
-            effect.identifier = glassID
-            effect.material = .hudWindow
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            effect.isEmphasized = false
-            frame.addSubview(effect, positioned: .below, relativeTo: content)
-        }
-        effect.frame = content.frame
-        effect.autoresizingMask = [.width, .height]
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = cornerRadius
-        effect.layer?.masksToBounds = true
+        window.contentView?.superview?.subviews
+            .filter { $0.identifier == glassID }
+            .forEach { $0.removeFromSuperview() }
     }
 
     /// Liquid Glass draws a light hairline on the plate edge. Hide that rim layer when it is present.
