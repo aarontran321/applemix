@@ -1,9 +1,12 @@
 name: CI
 
+# Waiting for a Mac takes far longer than the job, so changes that can't break the build don't ask for one.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'assets/**', LICENSE]
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'assets/**', LICENSE]
   workflow_dispatch:
 
 # The token can read the repository and nothing else. Nothing here publishes.
@@ -12,11 +15,18 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a newer push to the same pull request replaces a run. On main the newer run may be a skipped one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: Test and build
+    # A merged pull request was tested on its branch, and the release workflow tests a release commit.
+    # Commits pushed straight to main still run.
+    if: >-
+      github.event_name != 'push' ||
+      !(startsWith(github.event.head_commit.message, 'Merge pull request ') ||
+        startsWith(github.event.head_commit.message, 'chore: release '))
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

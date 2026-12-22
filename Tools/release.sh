@@ -81,6 +81,7 @@ CI="$(curl -fsS "https://api.github.com/repos/$REPO/actions/workflows/ci.yml/run
       | grep -m1 '"conclusion"' | sed -E 's/.*"conclusion": *"?([a-z_]+)"?.*/\1/' || true)"
 case "$CI" in
     success) echo "CI passed on $HEAD_SHA" ;;
+    skipped) echo "CI skipped $HEAD_SHA (a merged pull request or a release); the release workflow tests it" ;;
     "") echo "release: couldn't read a CI result for $HEAD_SHA; continuing" >&2 ;;
     *) die "CI concluded '$CI' on $HEAD_SHA; fix it first" ;;
 esac
