@@ -14,7 +14,11 @@ it so the app plays directly. If a running tap stops receiving IO callbacks, or 
 while writing silence, the engine drops it so the muted app plays directly. A failed start or
 stall stays held across process refreshes, helper churn, and menu-open retry. The exception is a hold
 less than 10 s old when its device or sample rate changes: that change is what broke it, so the route
-gets one fresh start (`AudioEngine.releaseRecentHold`).
+gets one fresh start (`AudioEngine.releaseRecentHold`). Changing the mix of a held app also retries it, at
+most every 2 s, so a drag on a broken route can't restart it on every step.
+
+Routes start off the main thread (`AudioEngine.Build`). Gain changes made meanwhile go to the new route
+and to the one it replaces. A start that takes over 5 s is dropped, which unmutes the app.
 
 A route is:
 
@@ -193,6 +197,13 @@ final class AudioProcessMonitor {
   showed 0 gaps and exact gains. When measuring gain changes on a warm route, reset the peaks ~0.5 s after the
   change, or the gain ramp from the previous value inflates the reading.
 - **Never list or tap AppleMix itself** (or another AppleMix instance): its output is other apps' re-played audio.
+- **Leave a call's audio alone while it restarts.** When the default input or output changes, `avconferenced`
+  restarts its audio (about 0.35 s on AirPods). On 2026-12-22 the mixer switched the output to AirPods, macOS
+  moved the input there 36 ms later, and 94 ms after that `CallMicrophone` moved it back while the FaceTime
+  tap was also being rebuilt. `avconferenced` deadlocked in `AudioDeviceStart` (`AUIOIODevicesChanged`) and was
+  killed 11 s later, ending the call. So the call's route moves after 1 s without device changes
+  (`MixRoute.callSettle`) and the microphone after 2.5 s (`CallMicrophoneRule.settle`). Quitting restores the
+  microphone at once.
 - **Ducking (why FaceTime below 100% sounded muted).** While a call (or AirPods hearing features) runs,
   `avconferenced` is a *ducker*: coreaudiod scales every other client on the device to 0.178 (-15 dB), and our
   re-played call audio counts as "other".

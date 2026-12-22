@@ -24,6 +24,16 @@ public enum CallMicrophoneRule {
         return currentIsBuiltIn && tookOver ? .restore : .none
     }
 
+    /// Switching to headphones moves the output, then the microphone, and a call restarts its audio for
+    /// each. Changing the microphone again in the middle of that deadlocked FaceTime and ended the call.
+    /// Longer than `MixRoute.callSettle`, so the call's route is moved first.
+    public static let settle: TimeInterval = 2.5
+
+    /// How much longer to wait before touching the microphone.
+    public static func settleDelay(sinceChange: TimeInterval) -> TimeInterval {
+        min(settle, max(0, settle - sinceChange))
+    }
+
     /// Music profiles run at 44.1 kHz or more; call profiles at 8 to 32 kHz.
     public static func isCallQuality(sampleRate: Double) -> Bool {
         sampleRate > 0 && sampleRate < 44_100

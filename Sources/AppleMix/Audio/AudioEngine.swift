@@ -21,6 +21,30 @@ final class AudioEngine {
 
     private var mixes: [String: Mix] = [:]
     private var taps: [String: ProcessTap] = [:]
+    /// Routes being started off the main thread. Starting one waits on coreaudiod, and on the main
+    /// thread that froze a slider mid-drag. Gain changes meanwhile go to the new and the old route.
+    @MainActor
+    private final class Build {
+        let tap: ProcessTap
+        let old: ProcessTap?
+        let mix: Mix
+        /// The processes or device changed since the start began. Build again when it ends.
+        var outdated = false
+
+        init(tap: ProcessTap, old: ProcessTap?, mix: Mix) {
+            self.tap = tap
+            self.old = old
+            self.mix = mix
+        }
+
+        func setGain(_ gain: Float) {
+            tap.setGain(gain)
+            old?.setGain(gain)
+        }
+    }
+    private var builds: [String: Build] = [:]
+    /// The app is muted while its route starts. Give up after this and let it play directly.
+    private static let buildLimit: TimeInterval = 5
     /// How many times the current mix has been rebuilt because its output never clocked.
     private var routeAttempts: [String: Int] = [:]
     /// Last IO callback count seen for a running tap. A frozen count means the tap stalled.
@@ -43,6 +67,14 @@ final class AudioEngine {
     private var changedRates: Set<AudioObjectID> = []
     private var rateRebuild: DispatchWorkItem?
     private static let rateSettle: TimeInterval = 0.3
+    /// FaceTime restarts its own audio when a device changes. Building or dropping its tap during that
+    /// restart can deadlock it, which ends the call, so its route waits for the devices to go quiet.
+    private var callSettle: DispatchWorkItem?
+    private var callNeedsRebuild = false
+    /// Kept even while no call has a route: a call can start right after a switch, or AppleMix can.
+    private var lastDeviceChange = ProcessInfo.processInfo.systemUptime
+    /// Held keys whose mix changed too soon after the hold. Each gets one retry when the wait is over.
+    private var heldRetries: [String: DispatchWorkItem] = [:]
     private(set) var errors: [String: String] = [:]
     var onChange: (() -> Void)?
 
@@ -68,7 +100,7 @@ final class AudioEngine {
         }
         // Spotify at 51% while paused used to start a tap, get no callbacks, and then
         // warn that the volume was "left at 100%" under a slider that still said 51%.
-        if MixRoute.defersNewTapUntilPlayback(playing: playing, hasTap: taps[key] != nil) {
+        if MixRoute.defersNewTapUntilPlayback(playing: playing, hasTap: hasRoute(key)) {
             remove(key: key)
             return
         }
@@ -85,19 +117,25 @@ final class AudioEngine {
                           deviceUID: deviceUID, eq: eq)
             if let previous = mixes[key], previous.gain == mix.gain,
                previous.deviceUID == mix.deviceUID, previous.eq == mix.eq {
-                mix.deviceName = previous.deviceName
-                mix.output = previous.output
-                mix.source = previous.source
-                mixes[key] = mix
+                keepHeld(key: key, mix: &mix, previous: previous)
                 return
             }
-            stalled[key] = nil
+            // A drag changes the mix many times a second. Retrying on each step would mute the app
+            // over and over, so space the retries out and finish with the level the drag ended on.
+            let heldFor = ProcessInfo.processInfo.systemUptime - (stalled[key] ?? 0)
+            let wait = MixRoute.heldRetryDelay(heldFor: heldFor)
+            if let previous = mixes[key], previous.deviceUID == mix.deviceUID, wait > 0 {
+                keepHeld(key: key, mix: &mix, previous: previous)
+                scheduleHeldRetry(key, after: wait)
+                return
+            }
+            clearHold(key)
         }
         if plan == .unity {
             if !playing {
                 // Keep a warm route through short gaps (track changes), then let the app play directly.
                 // No new tap for a silent app, including one whose EQ is on.
-                guard taps[key] != nil else {
+                guard hasRoute(key) else {
                     remove(key: key)
                     return
                 }
@@ -107,7 +145,7 @@ final class AudioEngine {
             // Apps at 100% play straight to the device. A leftover warm route is kept only
             // while the same tap can stay up; a process or device change drops it instead of
             // rebuilding a mute.
-            guard taps[key] != nil else {
+            guard hasRoute(key) else {
                 remove(key: key)
                 return
             }
@@ -127,7 +165,7 @@ final class AudioEngine {
     /// A stalled key stays untapped: grabbing the slider is not a mix change.
     func prepare(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
                  boost: Float, deviceUID: String?, eq: EQSettings, playing: Bool) {
-        guard playing, taps[key] == nil, !processObjectIDs.isEmpty else { return }
+        guard playing, !hasRoute(key), !processObjectIDs.isEmpty else { return }
         guard stalled[key] == nil else { return }
         let value = min(1, max(0, volume))
         idleRemovals.removeValue(forKey: key)?.cancel()
@@ -136,15 +174,48 @@ final class AudioEngine {
                                  deviceUID: deviceUID, eq: eq))
     }
 
+    private func hasRoute(_ key: String) -> Bool { taps[key] != nil || builds[key] != nil }
+
+    private func keepHeld(key: String, mix: inout Mix, previous: Mix) {
+        mix.deviceName = previous.deviceName
+        mix.output = previous.output
+        mix.source = previous.source
+        mixes[key] = mix
+    }
+
+    private func scheduleHeldRetry(_ key: String, after delay: TimeInterval) {
+        guard heldRetries[key] == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.heldRetries[key] = nil
+            guard self.stalled[key] != nil, let mix = self.mixes[key] else { return }
+            self.clearHold(key)
+            let oldError = self.errors[key]
+            self.route(key: key, mix: mix)
+            if self.errors[key] != oldError { self.onChange?() }
+        }
+        heldRetries[key] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func clearHold(_ key: String) {
+        stalled[key] = nil
+        heldRetries.removeValue(forKey: key)?.cancel()
+    }
+
     /// Keep a leftover 100% tap only when it can stay as-is. Never rebuild it.
     private func keepUnityLeftover(key: String, processes: Set<AudioObjectID>, eq: EQSettings) {
-        guard let tap = taps[key], let previous = mixes[key] else {
+        guard hasRoute(key), let previous = mixes[key] else {
             remove(key: key)
             return
         }
         let output = previous.deviceUID.flatMap { uid in outputs.devices.first { $0.uid == uid }?.id }
             ?? outputs.defaultID
-        if previous.processes != processes || previous.output != output {
+        let settling = callSettle != nil && Self.isCall(key)
+        if settling {
+            // Dropping the tap now would disturb the call as much as building one.
+            if previous.processes != processes { callNeedsRebuild = true }
+        } else if previous.processes != processes || previous.output != output {
             remove(key: key)
             return
         }
@@ -153,8 +224,8 @@ final class AudioEngine {
         mix.source = previous.source
         mix.deviceName = previous.deviceName
         mixes[key] = mix
-        tap.setGain(1)
-        if previous.eq != eq { tap.setEQ(eq) }
+        setGain(1, key: key)
+        if previous.eq != eq { taps[key]?.setEQ(eq) }
         if idleRemovals[key] == nil {
             let work = DispatchWorkItem { [weak self] in self?.remove(key: key) }
             idleRemovals[key] = work
@@ -162,9 +233,35 @@ final class AudioEngine {
         }
     }
 
+    private func setGain(_ gain: Float, key: String) {
+        taps[key]?.setGain(gain)
+        builds[key]?.setGain(gain)
+    }
+
+    private static func isCall(_ key: String) -> Bool {
+        CallAttribution.isCallApp(key) || CallAttribution.isCallService(key)
+    }
+
     private func route(key: String, mix: Mix, rebuild: Bool = false) {
         if stalled[key] != nil { return }
         var mix = mix
+        if Self.isCall(key), callSettle == nil,
+           ProcessInfo.processInfo.systemUptime - lastDeviceChange < MixRoute.callSettle {
+            waitForCallToSettle()
+        }
+        if callSettle != nil, Self.isCall(key) {
+            // Follow the slider on the route that is up. `settleCalls` moves or builds it.
+            let previous = mixes[key]
+            mix.deviceName = previous?.deviceName
+            mix.output = previous?.output ?? AudioObjectID(kAudioObjectUnknown)
+            mix.source = previous?.source ?? AudioObjectID(kAudioObjectUnknown)
+            mixes[key] = mix
+            if rebuild || previous?.processes != mix.processes { callNeedsRebuild = true }
+            setGain(mix.gain, key: key)
+            if previous?.eq != mix.eq { taps[key]?.setEQ(mix.eq) }
+            if previous == nil { syncRateListeners() }
+            return
+        }
         let selected = outputs.devices.first { $0.uid == mix.deviceUID }
         mix.output = selected?.id ?? outputs.defaultID
         mix.source = outputs.defaultID
@@ -187,6 +284,14 @@ final class AudioEngine {
             errors[key] = nil
             return
         }
+        if let build = builds[key] {
+            build.setGain(mix.gain)
+            // Two starts at once would tap the app twice. The running one goes round again if needed.
+            build.outdated = rebuild || build.outdated || build.mix.processes != mix.processes
+                || build.mix.output != mix.output || build.mix.source != mix.source
+            errors[key] = warning
+            return
+        }
         if !rebuild, let previous, previous.processes == mix.processes, previous.output == mix.output,
            previous.source == mix.source,
            let tap = taps[key] {
@@ -197,8 +302,7 @@ final class AudioEngine {
             return
         }
         // Keep the old tap muting the app until its replacement starts.
-        let old = taps.removeValue(forKey: key)
-        withExtendedLifetime(old) { start(key: key, mix: mix, warning: warning) }
+        start(key: key, mix: mix, old: taps.removeValue(forKey: key), warning: warning)
     }
 
     func remove(key: String) {
@@ -207,7 +311,8 @@ final class AudioEngine {
         lastCallbacks[key] = nil
         lastCopies[key] = nil
         stallTicks[key] = nil
-        stalled[key] = nil
+        clearHold(key)
+        builds.removeValue(forKey: key).map(cancel)
         if mixes.removeValue(forKey: key) != nil { syncRateListeners() }
         taps[key] = nil
         if taps.isEmpty { stopWatchdog() }
@@ -220,6 +325,13 @@ final class AudioEngine {
         mixes.removeAll()
         rateListeners.removeAll()
         taps.removeAll()
+        builds.values.forEach(cancel)
+        builds.removeAll()
+        heldRetries.values.forEach { $0.cancel() }
+        heldRetries.removeAll()
+        callSettle?.cancel()
+        callSettle = nil
+        callNeedsRebuild = false
         lastCallbacks.removeAll()
         lastCopies.removeAll()
         stallTicks.removeAll()
@@ -236,7 +348,9 @@ final class AudioEngine {
 
     private func outputsChanged() {
         let oldErrors = errors
-        for (key, mix) in mixes {
+        lastDeviceChange = ProcessInfo.processInfo.systemUptime
+        if mixes.keys.contains(where: Self.isCall) { waitForCallToSettle() }
+        for (key, mix) in mixes where !Self.isCall(key) {
             if stalled[key] != nil {
                 let output = outputs.devices.first { $0.uid == mix.deviceUID }?.id ?? outputs.defaultID
                 let moved = output != mix.output || outputs.defaultID != mix.source
@@ -255,8 +369,44 @@ final class AudioEngine {
         if errors != oldErrors { onChange?() }
     }
 
+    private func waitForCallToSettle() {
+        callSettle?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.settleCalls() }
+        callSettle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + MixRoute.callSettle, execute: work)
+    }
+
+    /// The devices have been quiet for a while: move the call's route to them once.
+    private func settleCalls() {
+        callSettle = nil
+        let rebuild = callNeedsRebuild
+        callNeedsRebuild = false
+        let oldErrors = errors
+        for (key, mix) in mixes where Self.isCall(key) {
+            if stalled[key] != nil, !releaseRecentHold(key) { continue }
+            let output = outputs.devices.first { $0.uid == mix.deviceUID }?.id ?? outputs.defaultID
+            if mix.unity {
+                guard rebuild || output != mix.output || outputs.defaultID != mix.source else { continue }
+                dropTap(key: key)
+                mixes[key] = nil
+                continue
+            }
+            route(key: key, mix: mix, rebuild: rebuild)
+        }
+        syncRateListeners()
+        if errors != oldErrors { onChange?() }
+    }
+
+    /// Every device a call's route plays on now or is about to move to.
+    private var callDevices: Set<AudioObjectID> {
+        let calls = mixes.filter { Self.isCall($0.key) }.values
+        guard !calls.isEmpty else { return [] }
+        let chosen = calls.compactMap { mix in outputs.devices.first { $0.uid == mix.deviceUID }?.id }
+        return Set(calls.flatMap { [$0.output, $0.source] } + chosen + [outputs.defaultID])
+    }
+
     private func syncRateListeners() {
-        let used = Set(mixes.values.flatMap { [$0.output, $0.source] })
+        let used = Set(mixes.values.flatMap { [$0.output, $0.source] }).union(callDevices)
         rateListeners = rateListeners.filter { used.contains($0.key) }
         for id in used where id != kAudioObjectUnknown && rateListeners[id] == nil {
             if let listener = AudioListener(id, kAudioDevicePropertyNominalSampleRate, onChange: { [weak self] in
@@ -274,6 +424,11 @@ final class AudioEngine {
               let rate = try? id.getProperty(kAudioDevicePropertyNominalSampleRate, default: 0.0),
               rate > 0, rate != previous.rate else { return }
         rateListeners[id]?.rate = rate
+        lastDeviceChange = ProcessInfo.processInfo.systemUptime
+        if callDevices.contains(id) {
+            callNeedsRebuild = true
+            waitForCallToSettle()
+        }
         changedRates.insert(id)
         rateRebuild?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.rebuildAfterRateChange() }
@@ -288,7 +443,8 @@ final class AudioEngine {
         let changed = changedRates
         changedRates.removeAll()
         let oldErrors = errors
-        for (key, mix) in mixes where changed.contains(mix.output) || changed.contains(mix.source) {
+        for (key, mix) in mixes
+        where !Self.isCall(key) && (changed.contains(mix.output) || changed.contains(mix.source)) {
             if stalled[key] != nil, !releaseRecentHold(key) { continue }
             if mix.unity {
                 dropTap(key: key)
@@ -305,14 +461,14 @@ final class AudioEngine {
     private func releaseRecentHold(_ key: String) -> Bool {
         guard let since = stalled[key],
               MixRoute.retriesHeldRoute(heldFor: ProcessInfo.processInfo.systemUptime - since) else { return false }
-        stalled[key] = nil
+        clearHold(key)
         routeAttempts[key] = nil
         return true
     }
 
     private var requestingPermission = false
 
-    private func start(key: String, mix: Mix, warning: String?) {
+    private func start(key: String, mix: Mix, old: ProcessTap?, warning: String?) {
         // Without permission a tap delivers silence while still muting the app, so never
         // create one until access is confirmed.
         switch AudioPermission.status {
@@ -326,20 +482,69 @@ final class AudioEngine {
             requestPermission()
             return
         }
-        do {
-            let tap = try ProcessTap(processes: mix.processes, output: mix.output,
-                                     sharesClock: mix.output == mix.source && mix.output.isBluetooth,
-                                     gain: mix.gain, eq: mix.eq)
-            taps[key] = tap
-            lastCallbacks[key] = tap.callbackCount
-            lastCopies[key] = tap.copiedCount
-            stallTicks[key] = 0
-            errors[key] = warning
-            verify(key: key, tap: tap)
-            armWatchdog()
-        } catch {
-            hold(key: key, error: error.localizedDescription)
+        errors[key] = warning
+        let build = Build(tap: ProcessTap(gain: mix.gain), old: old, mix: mix)
+        builds[key] = build
+        let tap = build.tap
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var failure: String?
+            do {
+                try tap.start(processes: mix.processes, output: mix.output,
+                              sharesClock: mix.output == mix.source && mix.output.isBluetooth, eq: mix.eq)
+            } catch {
+                failure = error.localizedDescription
+            }
+            // Here rather than on main: until the old route stops, the app plays through both.
+            old?.stop()
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.finish(key: key, build: build, failure: failure) }
+            }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.buildLimit) { [weak self, weak build] in
+            guard let self, let build, self.builds[key] === build else { return }
+            self.hold(key: key, error: MixRoute.routeNotApplied)
+        }
+    }
+
+    private func cancel(_ build: Build) {
+        build.tap.stop()
+        build.old?.stop()
+    }
+
+    private func finish(key: String, build: Build, failure: String?) {
+        guard builds[key] === build else { return }
+        builds[key] = nil
+        guard let mix = mixes[key] else {
+            build.tap.stop()
+            return
+        }
+        if failure == nil {
+            taps[key] = build.tap
+            build.tap.setGain(mix.gain)
+            if mix.eq != build.mix.eq { build.tap.setEQ(mix.eq) }
+        }
+        if build.outdated, mix.unity {
+            // Back at 100%: nothing to rebuild for. A settling call's tap is dropped by `settleCalls`.
+            guard callSettle != nil, Self.isCall(key) else {
+                remove(key: key)
+                return
+            }
+            callNeedsRebuild = true
+        } else if build.outdated {
+            let oldErrors = errors
+            route(key: key, mix: mix, rebuild: true)
+            if errors != oldErrors { onChange?() }
+            return
+        }
+        if let failure {
+            hold(key: key, error: failure)
+            return
+        }
+        lastCallbacks[key] = build.tap.callbackCount
+        lastCopies[key] = build.tap.copiedCount
+        stallTicks[key] = 0
+        verify(key: key, tap: build.tap)
+        armWatchdog()
     }
 
     /// The tapped app is muted as soon as the tap exists. If our replacement output never starts,
@@ -382,6 +587,11 @@ final class AudioEngine {
         watchdog = nil
         let oldErrors = errors
         for (key, tap) in taps {
+            if callSettle != nil, Self.isCall(key) {
+                // Expected to stall while its device goes away. `settleCalls` replaces it.
+                stallTicks[key] = 0
+                continue
+            }
             let current = tap.callbackCount
             let previous = lastCallbacks[key] ?? current
             let copies = tap.copiedCount
@@ -417,6 +627,7 @@ final class AudioEngine {
 
     private func dropTap(key: String) {
         taps[key] = nil
+        builds.removeValue(forKey: key).map(cancel)
         lastCallbacks[key] = nil
         lastCopies[key] = nil
         stallTicks[key] = nil
@@ -436,7 +647,7 @@ final class AudioEngine {
                 return
             }
             let oldErrors = self.errors
-            for key in self.mixes.keys where self.taps[key] == nil {
+            for key in self.mixes.keys where !self.hasRoute(key) {
                 self.errors[key] = "System Audio Recording permission is off for AppleMix"
             }
             if self.errors != oldErrors { self.onChange?() }
@@ -447,7 +658,7 @@ final class AudioEngine {
     /// so opening the mixer cannot mute the app again.
     func retryFailed() {
         let oldErrors = errors
-        for (key, mix) in mixes where taps[key] == nil && stalled[key] == nil {
+        for (key, mix) in mixes where !hasRoute(key) && stalled[key] == nil {
             route(key: key, mix: mix)
         }
         if errors != oldErrors { onChange?() }

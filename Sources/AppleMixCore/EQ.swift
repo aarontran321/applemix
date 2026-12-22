@@ -106,6 +106,17 @@ public enum MixRoute: Equatable {
         heldFor >= 0 && heldFor <= heldRouteRetryWindow
     }
 
+    /// Wait at least this long between starts of a held route while its slider moves.
+    public static let heldRetrySpacing: TimeInterval = 2
+
+    public static func heldRetryDelay(heldFor: TimeInterval) -> TimeInterval {
+        min(heldRetrySpacing, max(0, heldRetrySpacing - heldFor))
+    }
+
+    /// How long the devices must be quiet before a call's route is moved. FaceTime took about 0.35 s to
+    /// restart its audio on AirPods.
+    public static let callSettle: TimeInterval = 1
+
     public static func plan(volume: Float, muted: Bool, boost: Float, deviceUID: String?,
                             eq: EQSettings, playing: Bool) -> MixRoute {
         let volumeUnity = !muted && volume >= 1 && boost == 1 && deviceUID == nil

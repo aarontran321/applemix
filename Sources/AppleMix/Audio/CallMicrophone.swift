@@ -30,6 +30,12 @@ final class CallMicrophone {
     @ObservationIgnored private var inputListener: AudioListener?
     @ObservationIgnored private var rateListeners: [AudioObjectID: AudioListener] = [:]
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
+    @ObservationIgnored private var outputListener: AudioListener?
+    /// While a switch is waiting: the Bluetooth devices still changing profile.
+    @ObservationIgnored private var settleListeners: [AudioListener] = []
+    @ObservationIgnored private var settleWork: DispatchWorkItem?
+    /// Also covers launch: AppleMix may start in the middle of a switch.
+    @ObservationIgnored private var lastChange = ProcessInfo.processInfo.systemUptime
 
     init() {
         configure()
@@ -53,21 +59,28 @@ final class CallMicrophone {
     /// Quitting puts the input back, like every other change AppleMix makes. The setting itself stays.
     func stop() {
         inputListener = nil
+        outputListener = nil
+        cancelSettle()
         rateListeners.removeAll()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
-        applyRule(enabled: false, inputs: Self.inputs())
+        let inputs = Self.inputs()
+        perform(action(enabled: false, inputs: inputs), enabled: false, inputs: inputs)
     }
 
     private func configure() {
         if enabled || menuOpen {
             if inputListener == nil {
                 inputListener = AudioListener(.systemAudio, kAudioHardwarePropertyDefaultInputDevice) { [weak self] in
-                    self?.refresh()
+                    self?.devicesChanged()
+                }
+                outputListener = AudioListener(.systemAudio, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
+                    self?.devicesChanged()
                 }
             }
         } else {
             inputListener = nil
+            outputListener = nil
         }
         // Closing the lid turns the built-in microphone off and changes the screen layout.
         if enabled, screenObserver == nil {
@@ -82,16 +95,53 @@ final class CallMicrophone {
         }
     }
 
+    private func devicesChanged() {
+        lastChange = ProcessInfo.processInfo.systemUptime
+        refresh()
+    }
+
+    /// Switch now if the devices have been quiet long enough, else look again once they have.
+    private func applyWhenSettled(inputs: [Input]) {
+        let next = action(enabled: enabled, inputs: inputs)
+        guard next != .none else {
+            cancelSettle()
+            perform(next, enabled: enabled, inputs: inputs)
+            return
+        }
+        let delay = CallMicrophoneRule.settleDelay(sinceChange: ProcessInfo.processInfo.systemUptime - lastChange)
+        guard delay > 0 else {
+            cancelSettle()
+            perform(next, enabled: enabled, inputs: inputs)
+            return
+        }
+        if settleListeners.isEmpty {
+            settleListeners = Self.bluetoothDevices().compactMap { id in
+                AudioListener(id, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.devicesChanged() }
+            }
+        }
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refresh() }
+        settleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelSettle() {
+        settleWork?.cancel()
+        settleWork = nil
+        settleListeners.removeAll()
+    }
+
     private func refresh() {
         guard enabled || menuOpen || UserDefaults.standard.string(forKey: Self.replacedKey) != nil else {
             rateListeners.removeAll()
+            cancelSettle()
             if suggested { suggested = false }
             return
         }
         let inputs = Self.inputs()
         let hasBuiltIn = inputs.contains(where: \.isBuiltIn)
         if available != hasBuiltIn { available = hasBuiltIn }
-        applyRule(enabled: enabled, inputs: inputs)
+        applyWhenSettled(inputs: inputs)
 
         let headphones = menuOpen && !enabled ? Self.bluetoothOutputs() : []
         rateListeners = rateListeners.filter { headphones.contains($0.key) }
@@ -108,28 +158,39 @@ final class CallMicrophone {
         if suggested != suggest { suggested = suggest }
     }
 
-    private func applyRule(enabled: Bool, inputs: [Input]) {
+    private func action(enabled: Bool, inputs: [Input]) -> CallMicrophoneRule.Action {
         let currentID = Self.defaultInput
-        let current = inputs.first { $0.id == currentID }
-        // A headset plugged into the jack is also "built in", so prefer the real one by UID.
-        let builtIn = inputs.first { $0.uid == "BuiltInMicrophoneDevice" } ?? inputs.first(where: \.isBuiltIn)
-        let replacedUID = UserDefaults.standard.string(forKey: Self.replacedKey)
-        let replaced = replacedUID.flatMap { uid in inputs.first { $0.uid == uid } }
-        switch CallMicrophoneRule.action(
-            enabled: enabled, currentIsBluetooth: currentID.isBluetooth, currentIsBuiltIn: current?.isBuiltIn == true,
-            hasBuiltIn: builtIn != nil, lidClosed: Self.lidClosed, tookOver: replaced != nil
-        ) {
+        return CallMicrophoneRule.action(
+            enabled: enabled, currentIsBluetooth: currentID.isBluetooth,
+            currentIsBuiltIn: inputs.first { $0.id == currentID }?.isBuiltIn == true,
+            hasBuiltIn: Self.builtIn(inputs) != nil, lidClosed: Self.lidClosed, tookOver: Self.replaced(inputs) != nil
+        )
+    }
+
+    private func perform(_ action: CallMicrophoneRule.Action, enabled: Bool, inputs: [Input]) {
+        switch action {
         case .useBuiltIn:
-            guard let builtIn, let current else { return }
+            let currentID = Self.defaultInput
+            guard let builtIn = Self.builtIn(inputs), let current = inputs.first(where: { $0.id == currentID })
+            else { return }
             UserDefaults.standard.set(current.uid, forKey: Self.replacedKey)
             Self.setDefaultInput(builtIn.id)
         case .restore:
-            guard let replaced else { return }
+            guard let replaced = Self.replaced(inputs) else { return }
             UserDefaults.standard.removeObject(forKey: Self.replacedKey)
             Self.setDefaultInput(replaced.id)
         case .none:
             if !enabled { UserDefaults.standard.removeObject(forKey: Self.replacedKey) }
         }
+    }
+
+    /// A headset plugged into the jack is also "built in", so prefer the real one by UID.
+    private static func builtIn(_ inputs: [Input]) -> Input? {
+        inputs.first { $0.uid == "BuiltInMicrophoneDevice" } ?? inputs.first(where: \.isBuiltIn)
+    }
+
+    private static func replaced(_ inputs: [Input]) -> Input? {
+        UserDefaults.standard.string(forKey: replacedKey).flatMap { uid in inputs.first { $0.uid == uid } }
     }
 
     private static var defaultInput: AudioObjectID {
@@ -160,6 +221,11 @@ final class CallMicrophone {
 
     private static func bluetoothOutputs() -> Set<AudioObjectID> {
         Set(devices(scope: kAudioObjectPropertyScopeOutput).filter(\.isBluetooth))
+    }
+
+    private static func bluetoothDevices() -> [AudioObjectID] {
+        let ids: [AudioObjectID] = (try? AudioObjectID.systemAudio.getArray(kAudioHardwarePropertyDevices)) ?? []
+        return ids.filter(\.isBluetooth)
     }
 
     /// False on Macs without a lid.
