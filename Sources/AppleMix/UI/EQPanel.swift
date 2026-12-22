@@ -63,7 +63,7 @@ struct EQPanel: View {
                 MixerMenuGroup {
                     MixerMenuSection(title: category.rawValue)
                     ForEach(EQPreset.presets(for: category)) { preset in
-                        MixerMenuRow(title: preset.name, checked: current == preset, kind: .choice) {
+                        MixerMenuRow(title: preset.name, symbol: "slider.vertical.3", checked: current == preset, kind: .choice) {
                             store.applyEQPreset(preset, for: app)
                         }
                     }

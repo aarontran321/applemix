@@ -94,9 +94,10 @@ final class AudioListener {
 
     deinit {
         AudioObjectRemovePropertyListener(object, &address, audioListenerProc, context)
-        // A callback already in flight hops to main before touching the box; release after it.
+        // Removal doesn't wait for a callback that is already running on a Core Audio thread. That
+        // callback still has to hop to main and touch the box, so keep the box well past it.
         let context = UInt(bitPattern: context)
-        DispatchQueue.main.async {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             Unmanaged<Box>.fromOpaque(UnsafeMutableRawPointer(bitPattern: context)!).release()
         }
     }

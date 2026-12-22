@@ -9,16 +9,15 @@ final class OutputDevice {
     private var defaultListener: AudioListener?
     private var deviceListeners: [AudioListener] = []
     var onChange: (() -> Void)?
+    /// Read once per device: they don't move with the volume, and each read is a call to coreaudiod.
+    private(set) var name = "System Output"
+    private(set) var canSetVolume = false
 
     init() {
         defaultListener = AudioListener(.systemAudio, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
             self?.selectDefaultDevice()
         }
         selectDefaultDevice()
-    }
-
-    var name: String {
-        (try? device.getString(kAudioObjectPropertyName)) ?? "System Output"
     }
 
     var volume: Float {
@@ -31,7 +30,7 @@ final class OutputDevice {
         set { try? device.setProperty(kAudioDevicePropertyMute, scope: output, value: UInt32(newValue ? 1 : 0)) }
     }
 
-    var canSetVolume: Bool {
+    private func volumeIsSettable() -> Bool {
         var address = AudioObjectPropertyAddress(mSelector: volumeProperty, mScope: output,
                                                  mElement: kAudioObjectPropertyElementMain)
         var settable = DarwinBoolean(false)
@@ -41,6 +40,8 @@ final class OutputDevice {
     private func selectDefaultDevice() {
         deviceListeners.removeAll()
         device = .defaultOutput
+        name = (try? device.getString(kAudioObjectPropertyName)) ?? "System Output"
+        canSetVolume = volumeIsSettable()
         if device != kAudioObjectUnknown {
             deviceListeners = [volumeProperty, kAudioDevicePropertyMute].compactMap { selector in
                 AudioListener(device, selector, scope: output) { [weak self] in self?.onChange?() }

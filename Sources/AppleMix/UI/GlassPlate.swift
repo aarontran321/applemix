@@ -8,11 +8,10 @@ enum EQFeature {
 }
 
 enum GlassMetrics {
-    /// Room around the panel. The window is cut to the panel (`clipToPanel`), so this keeps the
-    /// glass's own bright edge while cutting off the system's.
-    static let shadowMargin: CGFloat = 1
     /// Width of the edge left as bare glass.
-    static let rim: CGFloat = 4
+    static func rim(_ level: GlassLevel) -> CGFloat { level == .panel ? 13 : 5 }
+    /// Width of the light inside that edge.
+    static func glow(_ level: GlassLevel) -> CGFloat { level == .panel ? 14 : 5 }
 }
 
 /// Which surface a plate is. Dropdowns are more solid, so they read as a layer above the mixer.
@@ -23,23 +22,6 @@ enum GlassLevel {
 }
 
 extension View {
-    /// The mixer surface. No drawn rim: Liquid Glass lights its own edge.
-    func floatingGlassPanel() -> some View {
-        self
-            .glassPlate(.panel)
-            .padding(GlassMetrics.shadowMargin)
-            .clearWindowBackground()
-    }
-
-    /// The menu window draws its own material behind the content. Ask for none where that is possible.
-    @ViewBuilder private func clearWindowBackground() -> some View {
-        if #available(macOS 15, *) {
-            containerBackground(.clear, for: .window)
-        } else {
-            self
-        }
-    }
-
     /// Liquid Glass on macOS 26, a behind-window blur before that. The shade keeps it dark in both
     /// system appearances, so its text is always the dark-mode set.
     /// Nothing is clipped here: a clip around a behind-window effect does not round it reliably.
@@ -57,17 +39,27 @@ extension View {
             .padding(.horizontal, Layout.tilePadH)
             .padding(.vertical, Layout.tilePadV)
             .background {
-                RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                    .fill(Color.white.opacity(opacity))
+                Gloss(shape: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous), fill: opacity,
+                      rim: Ink.tileRim)
             }
+    }
+
+    /// Round icon button on an app row, with a highlight on hover.
+    func rowButton(hovering: Bool) -> some View {
+        font(Fonts.rowButton)
+            .legibleOnGlass()
+            .frame(width: Layout.rowButton, height: Layout.rowButton)
+            .background { Gloss(shape: Circle(), fill: Ink.chipHover).opacity(hovering ? 1 : 0) }
+            .contentShape(Circle())
+            .frame(height: Layout.line)
     }
 
     /// Hover capsule around an inline control. It reaches the same distance past both ends and takes
     /// no layout space, so the label stays on the grid.
     func hoverChip(_ visible: Bool) -> some View {
         background {
-            Capsule()
-                .fill(Color.white.opacity(visible ? Ink.chipHover : 0))
+            Gloss(shape: Capsule(), fill: Ink.chipHover)
+                .opacity(visible ? 1 : 0)
                 .frame(height: Layout.chipHeight)
                 .padding(.horizontal, -Layout.chipOutset)
         }
@@ -79,8 +71,69 @@ extension View {
     }
 }
 
-/// Marks our own surfaces, so the window cleanup never hides them.
-protocol MixerSurface: NSView {}
+/// A raised piece of glass on the panel: a light fill, a sheen that falls off below the top edge, and
+/// a lit rim. Drawn, because the system can't render Liquid Glass on top of Liquid Glass.
+struct Gloss<S: InsettableShape>: View {
+    let shape: S
+    let fill: Double
+    var rim = Ink.rimLit
+
+    var body: some View {
+        shape
+            .fill(Color.white.opacity(fill))
+            .overlay {
+                shape.fill(LinearGradient(stops: [
+                    .init(color: .white.opacity(Ink.sheen), location: 0),
+                    .init(color: .white.opacity(Ink.sheen * 0.3), location: 0.28),
+                    .init(color: .clear, location: 0.55),
+                ], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay {
+                LitRim(shape: shape, strength: rim)
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+/// The bright line around glass, copied from the system's volume popup: even all round, dim only at the
+/// top right and bottom left corners. Added to what is behind it, so it shows on dark and colour alike.
+private struct LitRim<S: InsettableShape>: View {
+    let shape: S
+    let strength: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            // Points the gradient so its middle runs exactly corner to corner at any aspect ratio. A
+            // plain corner-to-corner gradient would dim the middle of a wide tile's long edges.
+            let w = proxy.size.width * proxy.size.width, h = proxy.size.height * proxy.size.height
+            let x = h / max(w + h, 1), y = w / max(w + h, 1)
+            shape.strokeBorder(LinearGradient(stops: [
+                .init(color: .white.opacity(strength), location: 0.38),
+                .init(color: .white.opacity(strength * 0.3), location: 0.5),
+                .init(color: .white.opacity(strength), location: 0.62),
+            ], startPoint: UnitPoint(x: 0.5 - x, y: 0.5 - y), endPoint: UnitPoint(x: 0.5 + x, y: 0.5 + y)),
+            lineWidth: 0.75)
+        }
+        .blendMode(.plusLighter)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Light gathered inside the edge of the glass, brightest at the top left.
+private struct EdgeGlow<S: InsettableShape>: View {
+    let shape: S
+    let width: CGFloat
+
+    var body: some View {
+        shape.strokeBorder(LinearGradient(colors: [
+            .white.opacity(Ink.glow), .white.opacity(Ink.glow * 0.35), .white.opacity(Ink.glow * 0.7),
+        ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: width)
+            .blur(radius: width * 0.6)
+            .mask(shape)
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+    }
+}
 
 private struct GlassSurface: View {
     let level: GlassLevel
@@ -108,23 +161,23 @@ private struct GlassSurface: View {
     }
 
     #if compiler(>=6.2)
+    /// Clear glass alone lets text behind the panel run through the labels. So the middle is blurred
+    /// and shaded, fading out toward the rim, where the glass bends and lights up.
     @available(macOS 26, *)
-    @ViewBuilder private var liquid: some View {
-        if level == .panel {
-            // Clear glass alone lets text behind the panel run through the labels. So the middle is
-            // blurred and shaded, fading out toward the rim, where the glass bends and lights up.
-            ZStack {
-                LiquidGlass(level: level)
-                ZStack {
-                    DesktopBackdrop(cornerRadius: level.radius).opacity(Ink.glassBlur)
-                    Color.black.opacity(Ink.glassShade)
-                }
-                .mask {
-                    shape.inset(by: GlassMetrics.rim).blur(radius: GlassMetrics.rim)
-                }
-            }
-        } else {
+    private var liquid: some View {
+        ZStack {
             LiquidGlass(level: level)
+            ZStack {
+                DesktopBackdrop(cornerRadius: level.radius).opacity(Ink.glassBlur)
+                Color(white: Ink.glassTone).opacity(level == .panel ? Ink.glassShade : Ink.glassMenuShade)
+            }
+            .mask {
+                let rim = GlassMetrics.rim(level)
+                shape.inset(by: rim).blur(radius: rim * 0.8)
+            }
+            EdgeGlow(shape: shape, width: GlassMetrics.glow(level))
+            // Tops up the system's own rim.
+            LitRim(shape: shape, strength: Ink.plateRim)
         }
     }
     #endif
@@ -132,15 +185,15 @@ private struct GlassSurface: View {
 
 #if compiler(>=6.2)
 /// The system's Liquid Glass. It bends and brightens the desktop at its edges, and turns solid by
-/// itself when Reduce Transparency is on. The system draws the full effect only in the key window,
-/// which the open menu is. Dropdowns never are, so they get the frosted version.
+/// itself when Reduce Transparency is on. The system draws the full effect only in a window that looks
+/// key: the open mixer is, and dropdowns ask to look it (`MixerMenuPanel`).
 @available(macOS 26, *)
 private struct LiquidGlass: NSViewRepresentable {
     let level: GlassLevel
 
     func makeNSView(context: Context) -> LiquidGlassView {
         let view = LiquidGlassView()
-        view.style = level == .panel ? .clear : .regular
+        view.style = .clear
         view.cornerRadius = level.radius
         view.appearance = NSAppearance(named: .darkAqua)
         view.contentView = NSView()
@@ -151,7 +204,7 @@ private struct LiquidGlass: NSViewRepresentable {
 }
 
 @available(macOS 26, *)
-final class LiquidGlassView: NSGlassEffectView, MixerSurface {
+final class LiquidGlassView: NSGlassEffectView {
     /// Clicks belong to the controls above, never to the background.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
@@ -194,175 +247,7 @@ private struct DesktopBackdrop: NSViewRepresentable {
 }
 
 /// Our own blur. The type marks it, so the window cleanup never touches it.
-final class DesktopBackdropView: NSVisualEffectView, MixerSurface {
+final class DesktopBackdropView: NSVisualEffectView {
     /// Clicks belong to the controls above, never to the background.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-/// The menu window draws its own plate, rim and shadow around the content's bounds. Clear them so only
-/// our surface is drawn: a second plate behind it would hide the desktop.
-/// Also pins the window under the menu bar icon (see `MenuWindowAnchor`).
-struct MenuWindowChrome: NSViewRepresentable {
-    func makeNSView(context: Context) -> MenuWindowProbe {
-        let probe = MenuWindowProbe(frame: .zero)
-        probe.anchor = context.coordinator
-        return probe
-    }
-
-    func updateNSView(_ nsView: MenuWindowProbe, context: Context) {
-        nsView.scheduleCleanup()
-    }
-
-    func makeCoordinator() -> MenuWindowAnchor { MenuWindowAnchor() }
-}
-
-/// Invisible view that finds the menu window. Cleans it when attached and each time it becomes key,
-/// in case the system puts its plate back.
-final class MenuWindowProbe: NSView {
-    weak var anchor: MenuWindowAnchor?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self)
-        guard let window else { return }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(windowBecameKey(_:)),
-            name: NSWindow.didBecomeKeyNotification, object: window
-        )
-        scheduleCleanup()
-    }
-
-    @objc private func windowBecameKey(_ notification: Notification) {
-        scheduleCleanup()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        clipToPanel()
-    }
-
-    /// The system's plate has squarer corners and a bright hairline on its outer edge. It is drawn in
-    /// layers, not views, so it can't be hidden: cut the window's content to our shape instead.
-    private func clipToPanel() {
-        guard let content = window?.contentView, let layer = content.layer else { return }
-        let rect = content.bounds.insetBy(dx: GlassMetrics.shadowMargin, dy: GlassMetrics.shadowMargin)
-        guard rect.width > 0, rect.height > 0 else { return }
-        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.frame = content.bounds
-        mask.path = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
-            .path(in: rect).cgPath
-        layer.mask = mask
-        CATransaction.commit()
-    }
-
-    func scheduleCleanup() {
-        DispatchQueue.main.async { [weak self] in
-            self?.cleanWindow()
-        }
-    }
-
-    private func cleanWindow() {
-        guard let window, let content = window.contentView else { return }
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        // Only the content view and its ancestors: our surface is below them and keeps its layers.
-        var view: NSView? = content
-        while let current = view {
-            current.wantsLayer = true
-            current.layer?.backgroundColor = NSColor.clear.cgColor
-            current.layer?.borderWidth = 0
-            current.layer?.shadowOpacity = 0
-            view = current.superview
-        }
-        if let frame = content.superview {
-            frame.layer?.cornerRadius = 0
-            frame.layer?.masksToBounds = false
-        }
-        hideSystemPlates(in: content.superview ?? content)
-        clipToPanel()
-        window.invalidateShadow()
-        anchor?.attach(to: window)
-    }
-
-    /// Hides the blur or glass the system puts behind the menu content. A blur that contains our
-    /// content can't be hidden, so its material is masked away instead.
-    private func hideSystemPlates(in view: NSView) {
-        if view is any MixerSurface { return }
-        if Self.isPlate(view) {
-            if !isDescendant(of: view) && !Self.containsBackdrop(view) {
-                view.isHidden = true
-                return
-            }
-            if let effect = view as? NSVisualEffectView {
-                effect.maskImage = Self.emptyMask
-            }
-        }
-        for child in view.subviews { hideSystemPlates(in: child) }
-    }
-
-    private static func isPlate(_ view: NSView) -> Bool {
-        if view is NSVisualEffectView { return true }
-        // macOS 26 only, so looked up by name to build with older SDKs.
-        guard let glass = NSClassFromString("NSGlassEffectView") else { return false }
-        return view.isKind(of: glass)
-    }
-
-    private static func containsBackdrop(_ view: NSView) -> Bool {
-        view is any MixerSurface || view.subviews.contains { containsBackdrop($0) }
-    }
-
-    private static let emptyMask = NSImage(size: NSSize(width: 1, height: 1), flipped: false) { _ in true }
-}
-
-/// Places the glass like a native status-item menu: its left edge on the icon's left edge, a small
-/// gap under the menu bar, shifted left only when the screen's right edge would clip it.
-/// SwiftUI re-positions the `MenuBarExtra` window whenever the content size changes (and may
-/// center it on the icon), so the frame is re-applied after every resize or move.
-@MainActor
-final class MenuWindowAnchor {
-    static let gapBelowMenuBar: CGFloat = 5
-    static let screenMargin: CGFloat = 8
-
-    private weak var window: NSWindow?
-    private var observers: [NSObjectProtocol] = []
-    private var applying = false
-
-    func attach(to window: NSWindow) {
-        if self.window !== window {
-            observers.forEach(NotificationCenter.default.removeObserver)
-            observers = [NSWindow.didResizeNotification, NSWindow.didMoveNotification,
-                         NSWindow.didBecomeKeyNotification].map { name in
-                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.apply() }
-                }
-            }
-            self.window = window
-        }
-        apply()
-    }
-
-    private func apply() {
-        guard !applying, let window, let item = Self.statusItemFrame() else { return }
-        let screen = NSScreen.screens.first { $0.frame.intersects(item) } ?? window.screen
-        guard let visible = screen?.visibleFrame else { return }
-        let margin = GlassMetrics.shadowMargin
-        let size = window.frame.size
-        let maxX = visible.maxX - Self.screenMargin - size.width + margin
-        let minX = visible.minX + Self.screenMargin - margin
-        let x = max(minX, min(item.minX - margin, maxX))
-        let top = item.minY - Self.gapBelowMenuBar + margin
-        let origin = NSPoint(x: x.rounded(), y: (top - size.height).rounded())
-        guard abs(window.frame.origin.x - origin.x) > 0.5 || abs(window.frame.origin.y - origin.y) > 0.5 else { return }
-        applying = true
-        window.setFrameOrigin(origin)
-        applying = false
-    }
-
-    /// The menu bar icon's screen frame: the app's only status bar window.
-    private static func statusItemFrame() -> NSRect? {
-        NSApp.windows.first { $0.className.contains("NSStatusBarWindow") && $0.isVisible }?.frame
-    }
 }

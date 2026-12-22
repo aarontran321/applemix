@@ -4,15 +4,12 @@ import SwiftUI
 /// Shared metrics so every mixer dropdown uses the same padding, indent, and row height.
 enum MixerMenuLayout {
     static let platePadding: CGFloat = 6
-    static let inset: CGFloat = 8
-    static let check: CGFloat = 11
-    static let gap: CGFloat = 6
-    static let symbol: CGFloat = 16
-    static let rowHeight: CGFloat = 26
-    static let groupGap: CGFloat = 6
-    static let hoverFill: Double = 0.16
-    /// Labels start after the check column, so titles and rows share one indent.
-    static var labelInset: CGFloat { inset + check + gap }
+    static let groupGap: CGFloat = 9
+    static let inset: CGFloat = 9
+    static let gap: CGFloat = 9
+    static let symbol: CGFloat = 18
+    static let check: CGFloat = 12
+    static let rowHeight: CGFloat = 28
 }
 
 /// Shared dropdown for the mixer. Same glass as the panel, more solid, grouped rows.
@@ -61,7 +58,7 @@ struct MixerMenu<Label: View, Content: View>: View {
 enum MixerMenuAlignment { case leading, trailing }
 enum MixerMenuEdge { case below, above }
 
-/// One cluster of rows on the plate. Grouping is spacing, not a second lighter tile.
+/// One cluster of rows. A hairline separates it from the cluster above.
 struct MixerMenuGroup<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
@@ -69,15 +66,23 @@ struct MixerMenuGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.white.opacity(Ink.divider))
+                .frame(height: 0.5)
+                .padding(.horizontal, MixerMenuLayout.inset)
+                .offset(y: -MixerMenuLayout.groupGap / 2)
+        }
     }
 }
 
-/// One row, a section title, or a divider. Rows keep a check column so labels line up.
+/// One row: symbol, title, and a check on the trailing edge when it is on.
 struct MixerMenuRow: View {
     enum Kind { case action, choice, toggle }
 
     let title: String
-    var symbol: String? = nil
+    let symbol: String
     var checked = false
     var enabled = true
     var kind: Kind = .action
@@ -93,27 +98,26 @@ struct MixerMenuRow: View {
             if dismissOnClick { MixerMenuPresenter.shared.dismiss() }
         } label: {
             HStack(spacing: MixerMenuLayout.gap) {
+                Image(systemName: symbol)
+                    .font(Fonts.symbol)
+                    .frame(width: MixerMenuLayout.symbol)
+                Text(title)
+                    .font(.system(size: 13, weight: checked ? .semibold : .medium))
+                    .lineLimit(1)
+                Spacer(minLength: MixerMenuLayout.gap)
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .bold))
                     .opacity(checked ? 1 : 0)
                     .frame(width: MixerMenuLayout.check)
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(width: MixerMenuLayout.symbol)
-                }
-                Text(title)
-                    .font(.system(size: 13, weight: checked ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
             }
-            .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+            .foregroundStyle(Ink.primary)
+            .legibleOnGlass()
+            .opacity(enabled ? 1 : 0.4)
             .padding(.horizontal, MixerMenuLayout.inset)
             .frame(height: MixerMenuLayout.rowHeight)
             .background {
                 if hovering && enabled {
-                    RoundedRectangle(cornerRadius: Radius.menuRow, style: .continuous)
-                        .fill(.white.opacity(MixerMenuLayout.hoverFill))
+                    Gloss(shape: RoundedRectangle(cornerRadius: Radius.menuRow, style: .continuous), fill: Ink.chipHover)
                 }
             }
             .contentShape(Rectangle())
@@ -132,19 +136,13 @@ struct MixerMenuSection: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.leading, MixerMenuLayout.labelInset)
-            .padding(.trailing, MixerMenuLayout.inset)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
+            .font(Fonts.caption)
+            .foregroundStyle(Ink.secondary)
+            .legibleOnGlass()
+            .padding(.horizontal, MixerMenuLayout.inset)
+            .padding(.top, 5)
+            .padding(.bottom, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct MixerMenuDivider: View {
-    var body: some View {
-        Color.clear.frame(height: 6)
     }
 }
 
@@ -156,6 +154,8 @@ private struct MixerMenuPlate<Content: View>: View {
         VStack(alignment: .leading, spacing: MixerMenuLayout.groupGap) {
             content()
         }
+        // Cuts off the first group's hairline, which sits above the stack.
+        .clipped()
         .padding(MixerMenuLayout.platePadding)
         .frame(minWidth: minWidth, alignment: .leading)
         .glassPlate(.menu)
@@ -187,25 +187,13 @@ private struct MixerMenuAnchorReader: NSViewRepresentable {
     }
 }
 
-/// Hosting view that stays transparent so the blur can sample what is behind the panel.
-private final class ClearHostingView<Content: View>: NSHostingView<Content> {
-    override var isOpaque: Bool { false }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        clearChrome()
-    }
-
-    func clearChrome() {
-        wantsLayer = true
-        layer?.isOpaque = false
-        layer?.backgroundColor = NSColor.clear.cgColor
-        window?.isOpaque = false
-        window?.backgroundColor = .clear
-        window?.hasShadow = false
-        superview?.wantsLayer = true
-        superview?.layer?.backgroundColor = NSColor.clear.cgColor
-    }
+/// A dropdown never takes the keyboard, since that would close the mixer. But the system draws flat
+/// glass in a window that doesn't look key, so this one says it does. These two are not public API;
+/// without them the dropdown only loses its bright edges.
+private final class MixerMenuPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    @objc(hasKeyAppearance) private func looksKey() -> Bool { true }
+    @objc(_hasActiveAppearance) private func looksActive() -> Bool { true }
 }
 
 // MARK: - Panel
@@ -213,6 +201,7 @@ private final class ClearHostingView<Content: View>: NSHostingView<Content> {
 @MainActor
 final class MixerMenuPresenter {
     static let shared = MixerMenuPresenter()
+    private static let gap: CGFloat = 5
 
     private var panel: NSPanel?
     private var monitors: [Any] = []
@@ -231,11 +220,11 @@ final class MixerMenuPresenter {
         self.anchor = anchor
         self.onDismiss = onDismiss
 
-        let hosting = ClearHostingView(rootView: content())
-        hosting.frame.size = hosting.fittingSize
+        let hosting = NSHostingView(rootView: content())
         let size = hosting.fittingSize
+        hosting.frame.size = size
 
-        let panel = NSPanel(
+        let panel = MixerMenuPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -243,7 +232,7 @@ final class MixerMenuPresenter {
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.isFloatingPanel = true
@@ -251,14 +240,10 @@ final class MixerMenuPresenter {
         // isFloatingPanel resets the level, so raise it after that.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         panel.contentView = hosting
-        hosting.clearChrome()
         panel.setFrame(NSRect(origin: origin(for: size, anchor: anchor, alignment: alignment, edge: edge), size: size),
                        display: true)
         panel.orderFrontRegardless()
-        hosting.clearChrome()
-        panel.hasShadow = false
         panel.invalidateShadow()
-        Self.clearRectangularShadow(in: panel.contentView?.superview ?? hosting)
         self.panel = panel
         installMonitors()
     }
@@ -277,12 +262,12 @@ final class MixerMenuPresenter {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         var x = alignment == .trailing ? anchor.maxX - size.width : anchor.minX
-        var y = edge == .below ? anchor.minY - size.height + 4 : anchor.maxY - 4
+        var y = edge == .below ? anchor.minY - size.height - Self.gap : anchor.maxY + Self.gap
         if x + size.width > visible.maxX - 4 { x = anchor.maxX - size.width }
         if x < visible.minX + 4 { x = anchor.minX }
         x = min(max(x, visible.minX + 4), visible.maxX - size.width - 4)
-        if y < visible.minY + 4 { y = anchor.maxY - 4 }
-        if y + size.height > visible.maxY - 4 { y = anchor.minY - size.height + 4 }
+        if y < visible.minY + 4 { y = anchor.maxY + Self.gap }
+        if y + size.height > visible.maxY - 4 { y = anchor.minY - size.height - Self.gap }
         y = min(max(y, visible.minY + 4), visible.maxY - size.height - 4)
         return NSPoint(x: x.rounded(), y: y.rounded())
     }
@@ -311,23 +296,6 @@ final class MixerMenuPresenter {
             return event
         }) {
             monitors.append(keys)
-        }
-    }
-
-    /// Borderless panels can still keep a rectangular window shadow on the frame view.
-    private static func clearRectangularShadow(in view: NSView?) {
-        // Our surface manages its own layers and casts no shadow.
-        guard let view, !(view is any MixerSurface) else { return }
-        view.wantsLayer = true
-        view.layer?.shadowOpacity = 0
-        view.layer?.shadowRadius = 0
-        view.layer?.borderWidth = 0
-        view.layer?.backgroundColor = NSColor.clear.cgColor
-        view.shadow = nil
-        for child in view.subviews { clearRectangularShadow(in: child) }
-        view.layer?.sublayers?.forEach { layer in
-            layer.shadowOpacity = 0
-            layer.borderWidth = 0
         }
     }
 }

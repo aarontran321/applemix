@@ -14,6 +14,9 @@ struct AppSettings: Codable, Equatable {
 
     static let boostLevels: [Float] = [1, 2, 3, 4]
 
+    /// The level a click on the boost button goes to. After the loudest it returns to off.
+    var nextBoost: Float { Self.boostLevels.first { $0 > boost } ?? 1 }
+
     /// Mix controls only — pin alone still needs to persist. An unused EQ is not a mix change.
     var isDefaultMix: Bool {
         volume == 1 && !muted && boost == 1 && deviceUID == nil && eq == .off
@@ -54,6 +57,31 @@ private struct HeldApp {
     var pid: pid_t
 }
 
+/// One app's settings, observed on its own, so moving one slider redraws one row.
+@Observable @MainActor
+private final class SettingsBox {
+    private(set) var value: AppSettings
+    /// The same settings with the level left out, for views that don't show it.
+    private(set) var options: AppSettings
+
+    init(_ value: AppSettings) {
+        self.value = value
+        options = Self.withoutLevel(value)
+    }
+
+    func set(_ next: AppSettings) {
+        if value != next { value = next }
+        let rest = Self.withoutLevel(next)
+        if options != rest { options = rest }
+    }
+
+    private static func withoutLevel(_ value: AppSettings) -> AppSettings {
+        var value = value
+        value.volume = 1
+        return value
+    }
+}
+
 @Observable @MainActor
 final class MixerStore {
     private let monitor = AudioProcessMonitor()
@@ -69,7 +97,17 @@ final class MixerStore {
     private static let playingKey = "showOnlyPlaying"
     private static let ignoredKey = "ignoredApps"
 
-    private var settings: [String: AppSettings] = [:]
+    /// Saved settings by app. Views read them through `boxes` and `pinnedKeys`; change them only with `store`.
+    @ObservationIgnored private var settings: [String: AppSettings] = [:]
+    @ObservationIgnored private var boxes: [String: SettingsBox] = [:]
+    private var pinnedKeys: Set<String> = []
+    /// A drag changes the level many times a second. It is saved once it rests.
+    @ObservationIgnored private var pendingSave: DispatchWorkItem?
+    private static let saveDelay: TimeInterval = 0.4
+    /// True once the open mixer has its first list, so filling that list doesn't count as a change.
+    @ObservationIgnored private var menuListReady = false
+    /// Looking up the name of an app that isn't running reads the disk.
+    @ObservationIgnored private var placeholderNames: [String: String] = [:]
     private var ignored: [String: IgnoredAppInfo] = [:]
     private var sortedApps: [AudioApp] = []
     /// Apps the user paused or muted from the mixer. Session-only, so a relaunch starts clean.
@@ -99,6 +137,7 @@ final class MixerStore {
             settings = saved.filter {
                 (0...1).contains($0.value.volume) && $0.value.shouldPersist && !$0.key.hasPrefix("pid:")
             }
+            pinnedKeys = Set(settings.filter(\.value.pinned).keys)
         }
         if let data = UserDefaults.standard.data(forKey: Self.ignoredKey),
            let saved = try? JSONDecoder().decode([String: IgnoredAppInfo].self, from: data) {
@@ -149,16 +188,13 @@ final class MixerStore {
                 seen.insert(app.id)
             }
         }
-        for app in live where !app.isPlaying && settings(for: app).pinned {
+        for app in live where !app.isPlaying && pinnedKeys.contains(app.id) {
             result.append(MixerRow(app: app))
             seen.insert(app.id)
         }
-        for (key, value) in settings where value.pinned && !seen.contains(key) && ignored[key] == nil {
+        for key in pinnedKeys.sorted() where !seen.contains(key) && ignored[key] == nil {
             if key.hasPrefix("pid:") { continue }
-            let name = sortedApps.first { $0.id == key }?.name
-                ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: key)
-                    .map { FileManager.default.displayName(atPath: $0.path) }
-                ?? key
+            let name = sortedApps.first { $0.id == key }?.name ?? placeholderName(key)
             let placeholder = AudioApp(id: key, name: name, pid: 0, processObjectIDs: [], isPlaying: false)
             result.append(MixerRow(app: placeholder))
             seen.insert(key)
@@ -205,11 +241,40 @@ final class MixerStore {
     }
 
     func settings(for app: AudioApp) -> AppSettings {
-        settings[app.id] ?? AppSettings()
+        settings(forKey: app.id)
+    }
+
+    /// Everything but the level: `volume` is always 1 here. A row that reads this isn't rebuilt while
+    /// its slider moves.
+    func options(for app: AudioApp) -> AppSettings {
+        box(app.id).options
     }
 
     func settings(forKey key: String) -> AppSettings {
-        settings[key] ?? AppSettings()
+        box(key).value
+    }
+
+    private func box(_ key: String) -> SettingsBox {
+        if let box = boxes[key] { return box }
+        let box = SettingsBox(settings[key] ?? AppSettings())
+        boxes[key] = box
+        return box
+    }
+
+    private func store(_ value: AppSettings, for key: String) {
+        settings[key] = value.shouldPersist ? value : nil
+        boxes[key]?.set(value)
+        if value.pinned != pinnedKeys.contains(key) {
+            if value.pinned { pinnedKeys.insert(key) } else { pinnedKeys.remove(key) }
+        }
+    }
+
+    private func placeholderName(_ key: String) -> String {
+        if let name = placeholderNames[key] { return name }
+        let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: key)
+            .map { FileManager.default.displayName(atPath: $0.path) } ?? key
+        placeholderNames[key] = name
+        return name
     }
 
     func isIgnored(_ key: String) -> Bool {
@@ -217,7 +282,7 @@ final class MixerStore {
     }
 
     func isPinned(_ app: AudioApp) -> Bool {
-        settings(for: app).pinned
+        pinnedKeys.contains(app.id)
     }
 
     func isHeld(_ app: AudioApp) -> Bool {
@@ -353,8 +418,8 @@ final class MixerStore {
         // Keep volume settings so un-ignore restores them; drop pin since it's hidden.
         if var value = settings[app.id] {
             value.pinned = false
-            settings[app.id] = value.shouldPersist ? value : nil
-            persistSettings()
+            store(value, for: app.id)
+            saveSettings()
         }
         monitor.setIdleWatch(keysNeedingTap())
         syncApps()
@@ -370,15 +435,23 @@ final class MixerStore {
     private func update(_ app: AudioApp, _ value: AppSettings) {
         guard !isIgnored(app.id) else { return }
         let live = sortedApps.first(where: { $0.id == app.id }) ?? app
-        settings[app.id] = value.shouldPersist ? value : nil
+        store(value, for: app.id)
         apply(value, to: live)
-        persistSettings(including: app.id)
+        if !app.id.hasPrefix("pid:") { saveSoon() }
         monitor.setIdleWatch(keysNeedingTap())
     }
 
-    private func persistSettings(including key: String? = nil) {
+    private func saveSoon() {
+        pendingSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveSettings() }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: work)
+    }
+
+    private func saveSettings() {
+        pendingSave?.cancel()
+        pendingSave = nil
         let persistable = settings.filter { !$0.key.hasPrefix("pid:") && $0.value.shouldPersist }
-        if let key, key.hasPrefix("pid:") { return }
         if let data = try? JSONEncoder().encode(persistable) {
             UserDefaults.standard.set(data, forKey: Self.settingsKey)
         }
@@ -411,7 +484,8 @@ final class MixerStore {
             engine.remove(key: key)
             recency[key] = nil
             if key.hasPrefix("pid:"), let pid = pid_t(key.dropFirst(4)), kill(pid, 0) != 0, errno == ESRCH {
-                settings[key] = nil
+                store(AppSettings(), for: key)
+                boxes[key] = nil
             }
         }
         revision += 1
@@ -431,6 +505,10 @@ final class MixerStore {
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
         refreshHolds()
+        // An app that just started playing may also become the now-playing app.
+        if menuListReady, Set(previous.filter(\.value).keys) != Set(apps.filter(\.isPlaying).map(\.id)) {
+            media.refreshAfterPlaybackChange()
+        }
     }
 
     private func deviceList() -> OutputDevices {
@@ -458,15 +536,19 @@ final class MixerStore {
     }
 
     private func syncOutput() {
-        deviceName = output.name
-        systemVolume = output.volume
-        systemMuted = output.muted
-        canSetVolume = output.canSetVolume
+        let name = output.name, volume = output.volume, muted = output.muted, settable = output.canSetVolume
+        if deviceName != name { deviceName = name }
+        // Devices round the level they were given. That echo isn't a move, so don't redraw for it.
+        if abs(systemVolume - volume) > 0.004 || (volume == 0) != (systemVolume == 0) { systemVolume = volume }
+        if systemMuted != muted { systemMuted = muted }
+        if canSetVolume != settable { canSetVolume = settable }
     }
 
     func setSystemVolume(_ volume: Float) {
+        // Reading it back would wait on coreaudiod every tick. If the device rounds it, its listener says so.
+        let volume = min(1, max(0, volume))
         output.volume = volume
-        systemVolume = output.volume
+        systemVolume = volume
         if volume > 0 && systemMuted {
             output.muted = false
             systemMuted = false
@@ -496,11 +578,17 @@ final class MixerStore {
     /// Called when the menu opens: picks up a permission granted in System Settings meanwhile.
     func menuOpened() {
         monitor.setMenuOpen(true)
+        menuListReady = true
         syncDevices()
         bluetooth.setMenuOpen(true)
         callMicrophone.setMenuOpen(true)
         bluetooth.refresh()
         media.refresh()
+        // A browser can take a few seconds to register after its audio starts.
+        media.refreshLater { [weak self] in
+            guard let self else { return false }
+            return self.sortedApps.contains { $0.isPlaying && !self.media.supports($0) }
+        }
         refreshHolds()
         refreshLoginStatus()
         if !errors.isEmpty { engine.retryFailed() }
@@ -509,6 +597,10 @@ final class MixerStore {
     /// Menu closed: drop the device list, stop watching apps that are at 100%,
     /// and drop connect errors.
     func menuClosed() {
+        menuListReady = false
+        media.cancelFollowUps()
+        placeholderNames.removeAll()
+        if pendingSave != nil { saveSettings() }
         bluetooth.setMenuOpen(false)
         callMicrophone.setMenuOpen(false)
         outputDevices = nil
@@ -537,6 +629,8 @@ final class MixerStore {
     }
 
     func shutdown() {
+        if pendingSave != nil { saveSettings() }
+        media.cancelFollowUps()
         bluetooth.setMenuOpen(false)
         monitor.stop()
         callMicrophone.stop()

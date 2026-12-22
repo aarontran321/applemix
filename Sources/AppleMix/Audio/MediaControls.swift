@@ -54,6 +54,7 @@ final class MediaControls {
     private var denied: Set<String> = []
     @ObservationIgnored private var reading = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var followUps: [DispatchWorkItem] = []
 
     init() {
         let center = DistributedNotificationCenter.default()
@@ -94,9 +95,28 @@ final class MediaControls {
 
     /// Browsers register as now-playing up to a few seconds after their audio starts.
     func refreshAfterPlaybackChange() {
-        for delay in [1.0, 4.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refresh() }
+        cancelFollowUps()
+        followUps = [1.0, 4.0].map { delay in
+            let work = DispatchWorkItem { [weak self] in self?.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return work
         }
+    }
+
+    /// One more read shortly after the mixer opens, only if `needed` still says so by then.
+    func refreshLater(needed: @escaping @MainActor () -> Bool) {
+        cancelFollowUps()
+        let work = DispatchWorkItem { [weak self] in
+            if needed() { self?.refresh() }
+        }
+        followUps = [work]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    /// Each read starts a process, so none should run for a mixer that has closed.
+    func cancelFollowUps() {
+        followUps.forEach { $0.cancel() }
+        followUps.removeAll()
     }
 
     /// Re-reads the now-playing app with one short-lived child process; call on menu open.

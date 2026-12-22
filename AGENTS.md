@@ -1,6 +1,6 @@
 # AppleMix — agent guide
 
-Menu bar per-app volume mixer for macOS 14.4+ (Swift, SwiftUI `MenuBarExtra`, Core Audio process taps).
+Menu bar per-app volume mixer for macOS 14.4+ (Swift, SwiftUI in an AppKit menu bar panel, Core Audio process taps).
 Read `docs/ARCHITECTURE.md` first, especially **Hard-won details**: each item there cost real debugging time.
 
 ## Build / run
@@ -49,7 +49,8 @@ open build/AppleMix.app
 | `Model/MixerStore.swift` | Observable state, per-app settings persisted in UserDefaults (`appSettings` JSON). |
 | `UI/MixerView.swift` | Menu content. |
 | `UI/MixerDesign.swift` | Design system: grid, spacing, radii, fonts, tints. Views take their numbers from here. |
-| `UI/GlassPlate.swift` | The glass: `NSGlassEffectView` on macOS 26 (full effect only in the key window), blur before that; menu window cleanup. |
+| `UI/GlassPlate.swift` | The glass: `NSGlassEffectView` on macOS 26 (full effect only in the key window), blur before that. `EdgeGlow` keeps it from looking flat over plain windows. Darker, flatter and glossier looks were tried and rejected. |
+| `App/MixerPanel.swift` | Menu bar icon and the window it opens. Not `MenuBarExtra`: its own glass stops ours from rendering. Check glass changes in this window, not a plain test window. |
 
 ## Verifying audio (how to test without ears)
 
@@ -73,5 +74,5 @@ Gotchas:
 ## Conventions
 
 - No polling while the menu is closed.
-- Keep it light: ~17 MB footprint, 0% CPU idle, no tap and no process watch for an app left at 100%.
+- Keep it light: ~11 MB footprint until the mixer first opens and ~25 MB after, 0% CPU idle, no tap and no process watch for an app left at 100%.
 - Don't commit `build/`, `.build/`.

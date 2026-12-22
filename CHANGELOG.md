@@ -7,9 +7,14 @@ a minor bump may change how things look or behave.
 ## [Unreleased]
 
 ### Mixer
-- On macOS 26 the mixer is real Liquid Glass: clearer, with edges that bend and catch the light of your desktop. Older versions of macOS get a lighter blur.
-- The output device sits in its own tile, lined up with the apps below, and its highlight has even space on both sides.
+- On macOS 26 the mixer is real Liquid Glass with a thick, lit edge that bends your desktop, so it looks like glass over plain windows too. Older versions of macOS get a lighter blur.
+- Dropdowns are the same glass, with an icon on every row. The **⋯** menu is down to Pin, Ignore and Reset, since mute and boost are on the row.
+- Each app's output and options buttons are bigger.
+- The boost level sits under the app's icon. Click it to step through 1×, 2×, 3× and 4×.
+- The output device sits in its own tile, lined up with the apps below, and each tile has a soft lit edge.
 - Bigger slider thumbs and playback buttons, and brighter small text.
+- Dragging a slider uses less CPU, and opening the mixer starts one short helper process instead of two or three.
+- Fixed a rare crash that could happen when an audio device or app went away at the wrong moment.
 
 ## [0.1.1] — 2026-12-22
 

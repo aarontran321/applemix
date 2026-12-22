@@ -15,12 +15,12 @@ struct MixerView: View {
     @State private var keyboardEngaged = false
     @State private var percentBuffer: String?
     @State private var eqAppID: String?
-    @State private var menuVisible = false
     @FocusState private var menuFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Layout.rowGap) {
-            header
+            OutputTile(store: store, percentBuffer: focused == .system ? percentBuffer : nil,
+                       focused: keyboardEngaged && focused == .system)
             if store.permissionNeeded {
                 PermissionBanner(open: store.openAudioPrivacySettings)
             }
@@ -35,22 +35,16 @@ struct MixerView: View {
         }
         .padding(Layout.panelInset)
         .frame(width: Layout.width)
-        .floatingGlassPanel()
+        .glassPlate(.panel)
         .background(keyboardFocusAnchor)
-        .background(MenuWindowChrome())
         .onAppear {
             store.menuOpened()
             menuFocused = true
             resetKeyboard()
-            menuVisible = true
         }
         .onDisappear {
-            menuVisible = false
             store.menuClosed()
             MixerMenuPresenter.shared.dismiss()
-        }
-        .onChange(of: store.rows.filter(\.app.isPlaying).map(\.id)) {
-            if menuVisible { store.media.refreshAfterPlaybackChange() }
         }
         .onChange(of: store.outputs) { store.bluetooth.refresh() }
         .onReceive(BluetoothDevices.powerChanges) { _ in store.bluetooth.refresh() }
@@ -65,47 +59,12 @@ struct MixerView: View {
     }
 
     /// Keeps `.onKeyPress` alive: the modifier only fires when this view (or a focused child) has focus.
+    /// It fills the panel because a view with no size never gets focus here.
     private var keyboardFocusAnchor: some View {
         Color.clear
-            .frame(width: 0, height: 0)
             .focusable()
             .focused($menuFocused)
             .focusEffectDisabled()
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: Layout.lineGap) {
-            DeviceMenu(store: store)
-            HStack(spacing: 0) {
-                Button(action: store.toggleSystemMute) {
-                    Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
-                        .font(Fonts.symbol)
-                        .foregroundStyle(Ink.primary)
-                        .legibleOnGlass()
-                        .frame(width: Layout.lead, height: Layout.line)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, Layout.leadGap)
-                .help(store.systemMuted ? "Unmute" : "Mute")
-                .accessibilityLabel(store.systemMuted ? "Unmute system output" : "Mute system output")
-                WarmVolumeSlider(
-                    value: Binding(get: { store.systemVolume }, set: store.setSystemVolume),
-                    muted: store.systemMuted
-                )
-                .accessibilityLabel("System volume")
-                .accessibilityValue(percent(store.systemVolume))
-                VolumeReadout(
-                    value: store.systemVolume,
-                    buffer: focused == .system ? percentBuffer : nil,
-                    focused: keyboardEngaged && focused == .system
-                )
-            }
-            .disabled(!store.canSetVolume)
-            BluetoothStatus(bluetooth: store.bluetooth)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .tile(focused: keyboardEngaged && focused == .system)
     }
 
     @ViewBuilder private var appList: some View {
@@ -418,8 +377,50 @@ struct MixerView: View {
     }
 }
 
+/// The system output: device, mute and volume. A view of its own, so its slider doesn't redraw the app list.
+private struct OutputTile: View {
+    let store: MixerStore
+    let percentBuffer: String?
+    let focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Layout.lineGap) {
+            DeviceMenu(store: store)
+            HStack(spacing: 0) {
+                Button(action: store.toggleSystemMute) {
+                    Image(systemName: MixerStore.speakerSymbol(volume: store.systemVolume, muted: store.systemMuted))
+                        .font(Fonts.symbol)
+                        .foregroundStyle(Ink.primary)
+                        .legibleOnGlass()
+                        .frame(width: Layout.lead, height: Layout.line)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, Layout.leadGap)
+                .help(store.systemMuted ? "Unmute" : "Mute")
+                .accessibilityLabel(store.systemMuted ? "Unmute system output" : "Mute system output")
+                WarmVolumeSlider(
+                    value: Binding(get: { store.systemVolume }, set: store.setSystemVolume),
+                    muted: store.systemMuted
+                )
+                .accessibilityLabel("System volume")
+                .accessibilityValue(percent(store.systemVolume))
+                VolumeReadout(
+                    value: store.systemVolume,
+                    buffer: percentBuffer,
+                    focused: focused
+                )
+            }
+            .disabled(!store.canSetVolume)
+            BluetoothStatus(bluetooth: store.bluetooth)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tile(focused: focused)
+    }
+}
+
 func percent(_ value: Float) -> String {
-    value.formatted(.percent.precision(.fractionLength(0)))
+    "\(Int(round(value * 100)))%"
 }
 
 /// Percent readout. Keyboard digits replace the same caption in place; clicking does nothing.
@@ -435,11 +436,7 @@ struct VolumeReadout: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Text(display)
-                .font(Fonts.level)
-                .foregroundStyle(focused ? Ink.primary : Ink.secondary)
-                .legibleOnGlass()
-            Text("%")
+            Text(verbatim: "\(display)%")
                 .font(Fonts.level)
                 .foregroundStyle(focused ? Ink.primary : Ink.secondary)
                 .legibleOnGlass()
@@ -503,7 +500,7 @@ private struct AppRow: View {
     @State private var hovering = false
 
     var body: some View {
-        let settings = store.settings(for: app)
+        let settings = store.options(for: app)
         let routeError = store.errors[app.id]
         VStack(alignment: .leading, spacing: 4) {
             row(settings, routeError: routeError)
@@ -525,41 +522,29 @@ private struct AppRow: View {
     /// title row. Output and the options menu stay on the trailing edge, away from mute and from skip.
     private func row(_ settings: AppSettings, routeError: String?) -> some View {
         HStack(alignment: .top, spacing: Layout.leadGap) {
-            muteButton(muted: settings.muted)
-                .padding(.top, (Layout.line - Layout.icon) / 2)
+            VStack(spacing: Layout.lineGap) {
+                muteButton(muted: settings.muted)
+                    .frame(height: Layout.line)
+                BoostButton(app: app, settings: settings, store: store, rowActive: hovering || focused)
+            }
+            .frame(width: Layout.lead)
             VStack(alignment: .leading, spacing: Layout.lineGap) {
                 HStack(spacing: 4) {
                     titleLine(settings)
                         .opacity(settings.muted ? 0.55 : 1)
-                    Spacer(minLength: 10)
+                    Spacer(minLength: Layout.tight)
                     if store.media.supports(app) {
                         MediaButtons(app: app, store: store, hovering: hovering || focused)
                     }
                     eqButton(settings)
                     AppOutputButton(store: store, app: app)
-                    AppOptionsMenu(app: app, settings: settings, store: store, hovering: hovering || focused)
+                    AppOptionsMenu(app: app, settings: settings, store: store)
                 }
+                // Lines the dots up with the percent below, not the edge of their round button.
+                .padding(.trailing, -5)
                 .frame(height: Layout.line)
-                HStack(spacing: 0) {
-                    WarmVolumeSlider(
-                        value: Binding(
-                            get: { settings.volume },
-                            set: { store.setVolume($0, for: app) }
-                        ),
-                        muted: settings.muted || routeError != nil,
-                        onEditingChanged: { editing in
-                            if editing { store.sliderGrabbed(app) } else { store.sliderReleased(app) }
-                        }
-                    )
-                    .accessibilityLabel("\(app.name) volume")
-                    .accessibilityValue(levelDescription(settings))
-                    VolumeReadout(
-                        value: settings.volume,
-                        buffer: percentBuffer,
-                        focused: focused
-                    )
-                }
-                .frame(height: Layout.line)
+                LevelLine(app: app, store: store, disabled: routeError != nil,
+                          percentBuffer: percentBuffer, focused: focused)
                 if let routeError {
                     Text(routeError)
                         .font(.system(size: 10))
@@ -591,12 +576,6 @@ private struct AppRow: View {
                     .font(.system(size: 10))
                     .foregroundStyle(output == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
-            }
-            if settings.boost > 1 {
-                Text("×\(Int(settings.boost))")
-                    .font(.system(size: 10, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.orange)
-                    .help("Boosted \(Int(settings.boost))×")
             }
             if let error = store.errors[app.id] {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -656,12 +635,6 @@ private struct AppRow: View {
         .accessibilityLabel(muted ? "Unmute \(app.name)" : "Mute \(app.name)")
     }
 
-    private func levelDescription(_ settings: AppSettings) -> String {
-        let level = percent(settings.volume)
-        let boosted = settings.boost > 1 ? "\(level), boosted \(Int(settings.boost)) times" : level
-        return settings.muted ? "\(boosted), muted" : boosted
-    }
-
     private static let icons: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 64
@@ -678,6 +651,41 @@ private struct AppRow: View {
         guard let icon else { return NSWorkspace.shared.icon(for: .application) }
         icons.setObject(icon, forKey: key)
         return icon
+    }
+}
+
+/// Slider and percent. The only part of a row that reads the level, so a drag redraws just this.
+private struct LevelLine: View {
+    let app: AudioApp
+    let store: MixerStore
+    let disabled: Bool
+    let percentBuffer: String?
+    let focused: Bool
+
+    var body: some View {
+        let settings = store.settings(for: app)
+        HStack(spacing: 0) {
+            WarmVolumeSlider(
+                value: Binding(
+                    get: { settings.volume },
+                    set: { store.setVolume($0, for: app) }
+                ),
+                muted: settings.muted || disabled,
+                onEditingChanged: { editing in
+                    if editing { store.sliderGrabbed(app) } else { store.sliderReleased(app) }
+                }
+            )
+            .accessibilityLabel("\(app.name) volume")
+            .accessibilityValue(description(settings))
+            VolumeReadout(value: settings.volume, buffer: percentBuffer, focused: focused)
+        }
+        .frame(height: Layout.line)
+    }
+
+    private func description(_ settings: AppSettings) -> String {
+        let level = percent(settings.volume)
+        let boosted = settings.boost > 1 ? "\(level), boosted \(Int(settings.boost)) times" : level
+        return settings.muted ? "\(boosted), muted" : boosted
     }
 }
 
@@ -702,7 +710,7 @@ private struct MediaButtons: View {
         }
         .padding(.horizontal, Layout.hair)
         .background {
-            Capsule().fill(Color.white.opacity(Ink.chip))
+            Gloss(shape: Capsule(), fill: Ink.chip)
         }
         .fixedSize()
         .layoutPriority(2)
@@ -724,53 +732,65 @@ private struct MediaButtons: View {
     }
 }
 
-/// Options that stay off the percent control: mute, boost, pin, ignore, reset.
+/// The boost level, under the icon and beside the slider it multiplies. A click steps through the levels.
+/// It stays as a faint 1× when boost is off: shown only on hover, nobody found it.
+private struct BoostButton: View {
+    let app: AudioApp
+    let settings: AppSettings
+    let store: MixerStore
+    let rowActive: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let boosted = settings.boost > 1
+        let next = settings.nextBoost
+        Button { store.setBoost(next, for: app) } label: {
+            Text("\(Int(settings.boost))×")
+                .font(Fonts.boost)
+                .foregroundStyle(boosted ? Color.orange : rowActive ? Ink.primary : Ink.tertiary)
+                .legibleOnGlass()
+                .fixedSize()
+                .opacity(settings.muted ? 0.55 : 1)
+                .frame(width: Layout.boostWidth, height: Layout.boostHeight)
+                .background { Gloss(shape: Capsule(), fill: Ink.chipHover).opacity(hovering ? 1 : 0) }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .frame(width: Layout.lead, height: Layout.line)
+        .help("Boost: click for \(next > 1 ? "\(Int(next))×" : "off")")
+        .accessibilityLabel("Boost for \(app.name)")
+        .accessibilityValue(boosted ? "\(Int(settings.boost)) times" : "Off")
+    }
+}
+
+/// What the row has no control for. Mute is the icon and boost is the number under it, so neither is repeated here.
 private struct AppOptionsMenu: View {
     let app: AudioApp
     let settings: AppSettings
     let store: MixerStore
-    let hovering: Bool
+    @State private var hoveringButton = false
 
     var body: some View {
-        MixerMenu(minWidth: 168, alignment: .leading) {
+        MixerMenu(minWidth: 190, alignment: .trailing) {
             MixerMenuGroup {
-                MixerMenuRow(title: settings.muted ? "Unmute" : "Mute") {
-                    store.toggleMute(app)
-                }
-            }
-            MixerMenuGroup {
-                MixerMenuSection(title: "Boost")
-                ForEach(AppSettings.boostLevels, id: \.self) { level in
-                    MixerMenuRow(
-                        title: level == 1 ? "Off" : "\(Int(level))×",
-                        checked: settings.boost == level,
-                        kind: .choice
-                    ) {
-                        store.setBoost(level, for: app)
-                    }
-                }
-            }
-            MixerMenuGroup {
-                MixerMenuRow(title: settings.pinned ? "Unpin" : "Pin") {
+                MixerMenuRow(title: settings.pinned ? "Unpin" : "Pin", symbol: settings.pinned ? "pin.slash" : "pin") {
                     store.togglePin(app)
                 }
-                MixerMenuRow(title: "Ignore", enabled: !app.id.hasPrefix("pid:")) {
+                MixerMenuRow(title: "Ignore", symbol: "eye.slash", enabled: !app.id.hasPrefix("pid:")) {
                     store.ignore(app)
                 }
-            }
-            MixerMenuGroup {
-                MixerMenuRow(title: "Reset to Defaults", enabled: !settings.isDefaultMix) {
+                MixerMenuRow(title: "Reset to Defaults", symbol: "arrow.counterclockwise", enabled: !store.settings(for: app).isDefaultMix) {
                     store.reset(app)
                 }
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(hovering ? Ink.primary : Ink.secondary)
-                .frame(width: 18, height: Layout.line)
-                .contentShape(Rectangle())
+                .foregroundStyle(Ink.primary)
+                .rowButton(hovering: hoveringButton)
         }
-        .help("Boost, pin, ignore, and reset")
+        .onHover { hoveringButton = $0 }
+        .help("Pin, ignore, and reset")
         .accessibilityLabel("\(app.name) options")
     }
 }
@@ -816,7 +836,7 @@ private struct CallQualityBanner: View {
         }
         .padding(Layout.tilePadH)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(Ink.tile), in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+        .background { Gloss(shape: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous), fill: Ink.tile) }
     }
 }
 
@@ -853,29 +873,29 @@ private struct MixerFooter: View {
         let attention = store.loginNeedsApproval || store.loginError != nil
         return MixerMenu(minWidth: 220, alignment: .leading, edge: .below) {
             MixerMenuGroup {
-                MixerMenuRow(title: "Show Only Playing Apps", checked: store.showOnlyPlaying,
+                MixerMenuRow(title: "Show Only Playing Apps", symbol: "play.circle", checked: store.showOnlyPlaying,
                              kind: .toggle, dismissOnClick: false) {
                     store.showOnlyPlaying.toggle()
                 }
-                MixerMenuRow(title: "Launch at Login", checked: store.launchAtLogin,
+                MixerMenuRow(title: "Launch at Login", symbol: "power", checked: store.launchAtLogin,
                              kind: .toggle, dismissOnClick: false) {
                     store.setLaunchAtLogin(!store.launchAtLogin)
                 }
                 if store.callMicrophone.available || store.callMicrophone.enabled {
-                    MixerMenuRow(title: "Use Mac Mic with Bluetooth", checked: store.callMicrophone.enabled,
+                    MixerMenuRow(title: "Use Mac Mic with Bluetooth", symbol: "mic", checked: store.callMicrophone.enabled,
                                  kind: .toggle, dismissOnClick: false) {
                         store.callMicrophone.setEnabled(!store.callMicrophone.enabled)
                     }
                 }
                 if store.loginNeedsApproval {
-                    MixerMenuRow(title: "Approve in Login Items…") {
+                    MixerMenuRow(title: "Approve in Login Items…", symbol: "exclamationmark.circle") {
                         SMAppService.openSystemSettingsLoginItems()
                     }
                 }
             }
             if store.permissionNeeded {
                 MixerMenuGroup {
-                    MixerMenuRow(title: "Open Privacy Settings…") {
+                    MixerMenuRow(title: "Open Privacy Settings…", symbol: "hand.raised") {
                         store.openAudioPrivacySettings()
                     }
                 }
@@ -891,7 +911,7 @@ private struct MixerFooter: View {
                 }
             }
             MixerMenuGroup {
-                MixerMenuRow(title: "Quit Apple Mix…") {
+                MixerMenuRow(title: "Quit Apple Mix…", symbol: "xmark.circle") {
                     NSApp.terminate(nil)
                 }
             }
@@ -906,7 +926,7 @@ private struct MixerFooter: View {
                     }
                 }
                 .frame(width: Layout.chipHeight, height: Layout.chipHeight)
-                .background(Circle().fill(Color.white.opacity(hoveringGear ? Ink.chipHover : 0)))
+                .background { Gloss(shape: Circle(), fill: Ink.chipHover).opacity(hoveringGear ? 1 : 0) }
                 .contentShape(Circle())
         }
         .onHover { hoveringGear = $0 }

@@ -41,7 +41,7 @@ With either of these, macOS blocks the first launch because AppleMix isn't notar
 ## What it does
 
 - **A slider per app**, separate from the system volume. Click an app's icon to mute it.
-- **Boost** a quiet app up to 4× from its **⋯** menu.
+- **Boost** a quiet app up to 4× by clicking the **1×** under its icon.
 - **Send an app to a different output**, so a call goes to your headphones while music stays on the speakers.
 - **Switch the Mac's output** or connect your AirPods from the top of the mixer.
 - **Play, pause and skip** for Spotify, Music and whatever else is playing.
