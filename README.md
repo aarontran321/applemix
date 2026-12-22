@@ -25,7 +25,9 @@ A free, open-source per-app volume mixer for macOS 14.4 or later.
 
 3. **Allow System Audio Recording.** macOS asks the first time you turn an app down. OrchardMix needs this to change an app's volume, and restarts itself once after you allow it. It never records or saves audio.
 
-To update, run the same command again. If you have AppleMix, the old name of this app, it is replaced and your settings are kept. macOS may treat the new version as a new app. If apps go silent below 100%, see [Troubleshooting](#troubleshooting).
+To update, run the same command again. If you have AppleMix, the old name of this app, it is replaced and your settings are kept.
+
+From 0.1.5 on, updates keep the audio permission. Coming from an older version, you need to allow it one last time; see [Troubleshooting](#troubleshooting).
 
 ### Other ways to install
 
@@ -69,9 +71,9 @@ If you picked a microphone inside the call app itself, change it there to your M
 
 | Problem | Fix |
 |---|---|
-| Apps go quiet or silent below 100% | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app and allow it again. This can happen after an update. |
+| Apps go quiet or silent below 100% | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app and allow it again. This happens once when you update from a version before 0.1.5. |
 | macOS won't open OrchardMix | Go to **System Settings → Privacy & Security** and click **Open Anyway**. |
-| An app isn't in the list | It shows up once it plays sound. If **Show Only Playing Apps** is on in settings, turn it off to see quiet apps. |
+| An app isn't in the list | It shows up once it plays sound. Videos that start muted in Chrome, Edge, Brave and Arc show up right away. If **Show Only Playing Apps** is on in settings, turn it off to see quiet apps. |
 | Sound gets worse during a call | See [Calls on AirPods and Bluetooth headphones](#calls-on-airpods-and-bluetooth-headphones). |
 | I want a slider per browser tab | macOS only offers one per app, so all tabs in a browser share a slider. |
 
