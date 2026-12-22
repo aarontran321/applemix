@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Header chip: the system output device. Switching devices and connecting paired Bluetooth
+/// Title of the output tile: the system output device. Switching devices and connecting paired Bluetooth
 /// headphones both live in its menu, so neither needs a permanent section.
 struct DeviceMenu: View {
     let store: MixerStore
@@ -41,26 +41,24 @@ struct DeviceMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 2) {
+            HStack(spacing: Layout.leadGap) {
                 Image(systemName: selected?.symbol ?? "speaker.wave.2")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: Layout.headerIcon)
-                Text(name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .legibleOnGlass()
-                    .lineLimit(1)
-                    .padding(.trailing, 4)
-                Image(systemName: "arrowtriangle.down.fill")
-                    .font(.system(size: 5))
-                    .foregroundStyle(.secondary)
+                    .font(Fonts.symbol)
+                    .frame(width: Layout.lead)
+                HStack(spacing: Layout.tight) {
+                    Text(name)
+                        .font(Fonts.title)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Ink.secondary)
+                }
             }
-            .padding(.trailing, 8)
-            .frame(height: 26)
-            .background(hovering ? AnyShapeStyle(Color.white.opacity(0.12)) : AnyShapeStyle(.clear),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(Rectangle())
+            .foregroundStyle(Ink.primary)
+            .legibleOnGlass()
+            .frame(height: Layout.line)
+            .hoverChip(hovering)
+            .contentShape(Rectangle().inset(by: -Layout.tight))
         }
         .onHover { hovering = $0 }
         .help("System output: \(name)")
@@ -78,11 +76,11 @@ struct BluetoothStatus: View {
             bluetooth.connecting.contains($0.id) || bluetooth.errors[$0.id] != nil
         }
         ForEach(devices) { device in
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: Layout.leadGap) {
                 if bluetooth.connecting.contains(device.id) {
                     ProgressView()
                         .controlSize(.mini)
-                        .frame(width: Layout.headerIcon)
+                        .frame(width: Layout.lead)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Connecting to \(device.name)…")
                             .foregroundStyle(.secondary)
@@ -92,7 +90,7 @@ struct BluetoothStatus: View {
                 } else if let error = bluetooth.errors[device.id] {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                        .frame(width: Layout.headerIcon)
+                        .frame(width: Layout.lead)
                     Text("\(device.name): \(error)")
                         .foregroundStyle(.secondary)
                 }
@@ -143,7 +141,7 @@ struct AppOutputButton: View {
         } label: {
             Image(systemName: uid == nil ? "display" : (selected?.symbol ?? "speaker.wave.2"))
                 .font(.system(size: 10, weight: .regular))
-                .foregroundStyle(uid == nil ? AnyShapeStyle(.secondary) : (known ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)))
+                .foregroundStyle(uid == nil ? AnyShapeStyle(Ink.secondary) : (known ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)))
                 .frame(width: 20, height: Layout.line)
                 .contentShape(Rectangle())
         }

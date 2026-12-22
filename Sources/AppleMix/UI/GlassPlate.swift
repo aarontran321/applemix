@@ -8,39 +8,25 @@ enum EQFeature {
 }
 
 enum GlassMetrics {
-    /// The panel fills the menu window, so no separate frame shows around it.
-    static let shadowMargin: CGFloat = 0
+    /// Room around the panel. The window is cut to the panel (`clipToPanel`), so this keeps the
+    /// glass's own bright edge while cutting off the system's.
+    static let shadowMargin: CGFloat = 1
+    /// Width of the edge left as bare glass.
+    static let rim: CGFloat = 4
 }
 
-/// Every value that sets how the mixer surface looks. All tints are neutral: any colour in the panel
-/// is the desktop showing through the system blur.
-enum GlassStyle {
-    static let panelRadius: CGFloat = 26
-    static let menuRadius: CGFloat = 16
+/// Which surface a plate is. Dropdowns are more solid, so they read as a layer above the mixer.
+enum GlassLevel {
+    case panel, menu
 
-    /// The dark system material that blurs whatever is behind the window. It already darkens.
-    static let material: NSVisualEffectView.Material = .hudWindow
-    /// Neutral gray over the material, which alone passes about 80% of the desktop colour. This brings
-    /// it to about 60%. More opacity is calmer and flatter; less is more colourful.
-    static let panelTint = Color(white: 0.16).opacity(0.25)
-    /// Gray over the same material for dropdowns, so they read as a separate, more solid surface.
-    static let menuTint = Color(white: 0.22).opacity(0.5)
-
-    /// White over the panel for an app row.
-    static let card: Double = 0.07
-    static let cardHover: Double = 0.10
-    /// Keyboard focus, on a row or the header.
-    static let cardFocus: Double = 0.19
-    static let transport: Double = 0.11
-    static let percentText: Double = 0.70
-    static let gear: Double = 0.65
+    var radius: CGFloat { self == .panel ? Radius.panel : Radius.menu }
 }
 
 extension View {
-    /// The mixer surface: one rounded, blurred view of the desktop. No drawn rim and no window shadow.
-    func floatingGlassPanel(cornerRadius: CGFloat) -> some View {
+    /// The mixer surface. No drawn rim: Liquid Glass lights its own edge.
+    func floatingGlassPanel() -> some View {
         self
-            .desktopBackdrop(cornerRadius: cornerRadius, tint: GlassStyle.panelTint)
+            .glassPlate(.panel)
             .padding(GlassMetrics.shadowMargin)
             .clearWindowBackground()
     }
@@ -54,51 +40,122 @@ extension View {
         }
     }
 
-    /// Dropdown plate. Same blur as the mixer, more opaque so the menu reads as its own surface.
-    /// No drop shadow: a SwiftUI shadow on this plate composites as a hard rectangle behind the menu.
-    func floatingMenuPanel(cornerRadius: CGFloat) -> some View {
-        desktopBackdrop(cornerRadius: cornerRadius, tint: GlassStyle.menuTint)
-    }
-
-    /// The surface is dark in both system appearances, so its text is always the dark-mode set.
-    /// Nothing is clipped here: a clip around a behind-window blur does not round it reliably.
-    private func desktopBackdrop(cornerRadius: CGFloat, tint: Color) -> some View {
+    /// Liquid Glass on macOS 26, a behind-window blur before that. The shade keeps it dark in both
+    /// system appearances, so its text is always the dark-mode set.
+    /// Nothing is clipped here: a clip around a behind-window effect does not round it reliably.
+    func glassPlate(_ level: GlassLevel) -> some View {
         background {
-            ZStack {
-                DesktopBackdrop(cornerRadius: cornerRadius)
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(tint)
-            }
+            GlassSurface(level: level)
         }
         .environment(\.colorScheme, .dark)
     }
 
-    /// App row card: a light wash over the panel, stronger on hover and clearly stronger on keyboard focus.
-    func rowCard(hovering: Bool, focused: Bool) -> some View {
-        let opacity = focused ? GlassStyle.cardFocus : (hovering ? GlassStyle.cardHover : GlassStyle.card)
-        return background {
-            RoundedRectangle(cornerRadius: Layout.tileRadius, style: .continuous)
-                .fill(Color.white.opacity(opacity))
-        }
+    /// A tile on the panel: the output section or one app.
+    func tile(hovering: Bool = false, focused: Bool = false) -> some View {
+        let opacity = focused ? Ink.tileFocus : (hovering ? Ink.tileHover : Ink.tile)
+        return self
+            .padding(.horizontal, Layout.tilePadH)
+            .padding(.vertical, Layout.tilePadV)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
+                    .fill(Color.white.opacity(opacity))
+            }
     }
 
-    /// Marks the header when the keyboard is on it. It has no card otherwise.
-    func keyboardHighlight(_ focused: Bool) -> some View {
+    /// Hover capsule around an inline control. It reaches the same distance past both ends and takes
+    /// no layout space, so the label stays on the grid.
+    func hoverChip(_ visible: Bool) -> some View {
         background {
-            if focused {
-                RoundedRectangle(cornerRadius: Layout.tileRadius, style: .continuous)
-                    .fill(Color.white.opacity(GlassStyle.cardFocus))
-                    // The header has no vertical padding of its own, so the mark reaches past it.
-                    .padding(.vertical, -4)
-            }
+            Capsule()
+                .fill(Color.white.opacity(visible ? Ink.chipHover : 0))
+                .frame(height: Layout.chipHeight)
+                .padding(.horizontal, -Layout.chipOutset)
         }
     }
 
     /// Soft shadow that keeps white text readable when the wallpaper behind the panel is bright.
     func legibleOnGlass() -> some View {
-        shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+        shadow(color: .black.opacity(0.35), radius: 1.5, y: 0.5)
     }
 }
+
+/// Marks our own surfaces, so the window cleanup never hides them.
+protocol MixerSurface: NSView {}
+
+private struct GlassSurface: View {
+    let level: GlassLevel
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: level.radius, style: .continuous) }
+
+    var body: some View {
+        // Older Xcode has no Liquid Glass in its SDK.
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            liquid
+        } else {
+            blurred
+        }
+        #else
+        blurred
+        #endif
+    }
+
+    private var blurred: some View {
+        ZStack {
+            DesktopBackdrop(cornerRadius: level.radius)
+            shape.fill(Color.black.opacity(level == .panel ? Ink.blurShade : Ink.blurMenuShade))
+        }
+    }
+
+    #if compiler(>=6.2)
+    @available(macOS 26, *)
+    @ViewBuilder private var liquid: some View {
+        if level == .panel {
+            // Clear glass alone lets text behind the panel run through the labels. So the middle is
+            // blurred and shaded, fading out toward the rim, where the glass bends and lights up.
+            ZStack {
+                LiquidGlass(level: level)
+                ZStack {
+                    DesktopBackdrop(cornerRadius: level.radius).opacity(Ink.glassBlur)
+                    Color.black.opacity(Ink.glassShade)
+                }
+                .mask {
+                    shape.inset(by: GlassMetrics.rim).blur(radius: GlassMetrics.rim)
+                }
+            }
+        } else {
+            LiquidGlass(level: level)
+        }
+    }
+    #endif
+}
+
+#if compiler(>=6.2)
+/// The system's Liquid Glass. It bends and brightens the desktop at its edges, and turns solid by
+/// itself when Reduce Transparency is on. The system draws the full effect only in the key window,
+/// which the open menu is. Dropdowns never are, so they get the frosted version.
+@available(macOS 26, *)
+private struct LiquidGlass: NSViewRepresentable {
+    let level: GlassLevel
+
+    func makeNSView(context: Context) -> LiquidGlassView {
+        let view = LiquidGlassView()
+        view.style = level == .panel ? .clear : .regular
+        view.cornerRadius = level.radius
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.contentView = NSView()
+        return view
+    }
+
+    func updateNSView(_ nsView: LiquidGlassView, context: Context) {}
+}
+
+@available(macOS 26, *)
+final class LiquidGlassView: NSGlassEffectView, MixerSurface {
+    /// Clicks belong to the controls above, never to the background.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+#endif
 
 /// Behind-window blur, so the surface takes its colour and gradient from the desktop under it.
 private struct DesktopBackdrop: NSViewRepresentable {
@@ -106,7 +163,7 @@ private struct DesktopBackdrop: NSViewRepresentable {
 
     func makeNSView(context: Context) -> DesktopBackdropView {
         let view = DesktopBackdropView()
-        view.material = GlassStyle.material
+        view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
         view.appearance = NSAppearance(named: .darkAqua)
@@ -137,13 +194,13 @@ private struct DesktopBackdrop: NSViewRepresentable {
 }
 
 /// Our own blur. The type marks it, so the window cleanup never touches it.
-final class DesktopBackdropView: NSVisualEffectView {
+final class DesktopBackdropView: NSVisualEffectView, MixerSurface {
     /// Clicks belong to the controls above, never to the background.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The menu window draws its own plate, rim and shadow around the content's bounds. Clear them so only
-/// our blur is drawn: a second plate behind it would hide the desktop.
+/// our surface is drawn: a second plate behind it would hide the desktop.
 /// Also pins the window under the menu bar icon (see `MenuWindowAnchor`).
 struct MenuWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> MenuWindowProbe {
@@ -188,13 +245,13 @@ final class MenuWindowProbe: NSView {
     /// layers, not views, so it can't be hidden: cut the window's content to our shape instead.
     private func clipToPanel() {
         guard let content = window?.contentView, let layer = content.layer else { return }
-        let rect = content.bounds.insetBy(dx: 1, dy: 1)
+        let rect = content.bounds.insetBy(dx: GlassMetrics.shadowMargin, dy: GlassMetrics.shadowMargin)
         guard rect.width > 0, rect.height > 0 else { return }
         let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.frame = content.bounds
-        mask.path = RoundedRectangle(cornerRadius: GlassStyle.panelRadius - 1, style: .continuous)
+        mask.path = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
             .path(in: rect).cgPath
         layer.mask = mask
         CATransaction.commit()
@@ -211,7 +268,7 @@ final class MenuWindowProbe: NSView {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
-        // Only the content view and its ancestors: our blur is below them and keeps its layers.
+        // Only the content view and its ancestors: our surface is below them and keeps its layers.
         var view: NSView? = content
         while let current = view {
             current.wantsLayer = true
@@ -233,7 +290,7 @@ final class MenuWindowProbe: NSView {
     /// Hides the blur or glass the system puts behind the menu content. A blur that contains our
     /// content can't be hidden, so its material is masked away instead.
     private func hideSystemPlates(in view: NSView) {
-        if view is DesktopBackdropView { return }
+        if view is any MixerSurface { return }
         if Self.isPlate(view) {
             if !isDescendant(of: view) && !Self.containsBackdrop(view) {
                 view.isHidden = true
@@ -254,7 +311,7 @@ final class MenuWindowProbe: NSView {
     }
 
     private static func containsBackdrop(_ view: NSView) -> Bool {
-        view is DesktopBackdropView || view.subviews.contains { containsBackdrop($0) }
+        view is any MixerSurface || view.subviews.contains { containsBackdrop($0) }
     }
 
     private static let emptyMask = NSImage(size: NSSize(width: 1, height: 1), flipped: false) { _ in true }

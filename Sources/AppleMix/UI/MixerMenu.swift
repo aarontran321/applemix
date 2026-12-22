@@ -8,14 +8,14 @@ enum MixerMenuLayout {
     static let check: CGFloat = 11
     static let gap: CGFloat = 6
     static let symbol: CGFloat = 16
-    static let rowHeight: CGFloat = 24
+    static let rowHeight: CGFloat = 26
     static let groupGap: CGFloat = 6
-    static let hoverFill: Double = 0.08
+    static let hoverFill: Double = 0.16
     /// Labels start after the check column, so titles and rows share one indent.
     static var labelInset: CGFloat { inset + check + gap }
 }
 
-/// Shared dropdown for the mixer. Same blur as the panel, more opaque, grouped rows, no rim.
+/// Shared dropdown for the mixer. Same glass as the panel, more solid, grouped rows.
 struct MixerMenu<Label: View, Content: View>: View {
     var minWidth: CGFloat = 176
     var alignment: MixerMenuAlignment = .trailing
@@ -112,7 +112,7 @@ struct MixerMenuRow: View {
             .frame(height: MixerMenuLayout.rowHeight)
             .background {
                 if hovering && enabled {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.menuRow, style: .continuous)
                         .fill(.white.opacity(MixerMenuLayout.hoverFill))
                 }
             }
@@ -158,7 +158,7 @@ private struct MixerMenuPlate<Content: View>: View {
         }
         .padding(MixerMenuLayout.platePadding)
         .frame(minWidth: minWidth, alignment: .leading)
-        .floatingMenuPanel(cornerRadius: GlassStyle.menuRadius)
+        .glassPlate(.menu)
     }
 }
 
@@ -316,8 +316,8 @@ final class MixerMenuPresenter {
 
     /// Borderless panels can still keep a rectangular window shadow on the frame view.
     private static func clearRectangularShadow(in view: NSView?) {
-        // Our blur manages its own layers and casts no shadow.
-        guard let view, !(view is DesktopBackdropView) else { return }
+        // Our surface manages its own layers and casts no shadow.
+        guard let view, !(view is any MixerSurface) else { return }
         view.wantsLayer = true
         view.layer?.shadowOpacity = 0
         view.layer?.shadowRadius = 0

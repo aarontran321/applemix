@@ -6,6 +6,11 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+### Mixer
+- On macOS 26 the mixer is real Liquid Glass: clearer, with edges that bend and catch the light of your desktop. Older versions of macOS get a lighter blur.
+- The output device sits in its own tile, lined up with the apps below, and its highlight has even space on both sides.
+- Bigger slider thumbs and playback buttons, and brighter small text.
+
 ## [0.1.1] — 2026-12-22
 
 ### Calls

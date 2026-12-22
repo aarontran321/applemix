@@ -48,6 +48,8 @@ open build/AppleMix.app
 | `Audio/MediaControls.swift` | Row prev/play-pause/next: MediaRemote for the now-playing app, Apple Events for Spotify/Music. |
 | `Model/MixerStore.swift` | Observable state, per-app settings persisted in UserDefaults (`appSettings` JSON). |
 | `UI/MixerView.swift` | Menu content. |
+| `UI/MixerDesign.swift` | Design system: grid, spacing, radii, fonts, tints. Views take their numbers from here. |
+| `UI/GlassPlate.swift` | The glass: `NSGlassEffectView` on macOS 26 (full effect only in the key window), blur before that; menu window cleanup. |
 
 ## Verifying audio (how to test without ears)
 

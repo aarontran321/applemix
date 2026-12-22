@@ -1,15 +1,18 @@
 import SwiftUI
 
-/// Thin volume slider like the macOS HUD: white fill, quieter empty track, small thumb.
+/// Volume slider in the macOS 26 shape: a rounded track with a wide pill thumb.
 struct WarmVolumeSlider: View {
     @Binding var value: Float
     var muted = false
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     @State private var dragging = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let thumb: CGFloat = 11
-    private let track: CGFloat = 3
+    /// Thumb width. The thumb is a pill, `thumbHeight` tall.
+    private let thumb: CGFloat = 20
+    private let thumbHeight: CGFloat = 13
+    private let track: CGFloat = 5
 
     var body: some View {
         GeometryReader { geo in
@@ -18,14 +21,17 @@ struct WarmVolumeSlider: View {
             let x = CGFloat(min(max(value, 0), 1)) * travel
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.18))
+                    .fill(Color.white.opacity(Ink.track))
                     .frame(height: track)
                 Capsule()
-                    .fill(muted ? Color.white.opacity(0.45) : Color.white.opacity(0.96))
+                    .fill(muted ? Color.white.opacity(0.45) : .white)
                     .frame(width: x + thumb / 2, height: track)
-                Circle()
+                Capsule()
                     .fill(Color.white)
-                    .frame(width: thumb, height: thumb)
+                    .frame(width: thumb, height: thumbHeight)
+                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                    .scaleEffect(dragging && !reduceMotion ? 1.15 : 1)
+                    .animation(.easeOut(duration: 0.18), value: dragging)
                     .offset(x: x)
             }
             .frame(maxHeight: .infinity)
