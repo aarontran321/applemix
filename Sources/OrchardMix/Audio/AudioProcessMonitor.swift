@@ -8,7 +8,12 @@ struct AudioApp: Identifiable, Equatable {
     let name: String
     let pid: pid_t
     var processObjectIDs: [AudioObjectID]
+    /// Producing audio right now. Only this may start a tap.
     var isPlaying: Bool
+    /// Playing a video that may be muted at its source, so there can be no audio to tap yet.
+    var hasVideo = false
+    /// Belongs with the playing apps in the list.
+    var isActive: Bool { isPlaying || hasVideo }
 }
 
 /// The running apps as one refresh sees them. Every fact about an app (pid, bundle ID, policy) is a call
@@ -50,6 +55,8 @@ final class AudioProcessMonitor {
     private var heldCallOwner: String?
 
     private var listListener: AudioListener?
+    /// Finds media that started muted. Only while the menu is open.
+    private var videoLocks: VideoLocks?
     /// IsRunningOutput is the playing flag, but it does not notify for every client.
     /// IsRunning does, and the output flag has already flipped when that callback runs.
     private var outputListeners: [AudioObjectID: [AudioListener]] = [:]
@@ -90,6 +97,7 @@ final class AudioProcessMonitor {
         onChange = nil
         listListener = nil
         outputListeners.removeAll()
+        stopVideoLocks()
         removeWorkspaceObservers()
     }
 
@@ -105,9 +113,18 @@ final class AudioProcessMonitor {
         }
         if menuOpen {
             installWorkspaceObservers()
+            if videoLocks == nil {
+                videoLocks = VideoLocks { [weak self] in self?.scheduleRefresh() }
+            }
         } else {
+            stopVideoLocks()
             removeWorkspaceObservers()
         }
+    }
+
+    private func stopVideoLocks() {
+        videoLocks?.stop()
+        videoLocks = nil
     }
 
     private func installWorkspaceObservers() {
@@ -225,6 +242,20 @@ final class AudioProcessMonitor {
             app.processObjectIDs.append(id)
             app.isPlaying = app.isPlaying || playing
             grouped[key] = app
+        }
+
+        if let videoLocks {
+            videoLocks.update()
+            for pid in videoLocks.pids where pid != getpid() {
+                guard let owner = owningApp(pid: pid, bundleID: nil, running: running) else { continue }
+                let key = owner.bundleIdentifier ?? "pid:\(owner.processIdentifier)"
+                var app = grouped[key] ?? AudioApp(
+                    id: key, name: owner.localizedName ?? processName(owner.processIdentifier),
+                    pid: owner.processIdentifier, processObjectIDs: [], isPlaying: false
+                )
+                app.hasVideo = true
+                grouped[key] = app
+            }
         }
 
         if menuOpen {

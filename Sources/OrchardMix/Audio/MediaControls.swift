@@ -24,7 +24,7 @@ final class MediaControls {
 
     private struct Optimistic {
         let playing: Bool
-        let audioWasPlaying: Bool
+        let wasActive: Bool
         let date: Date
     }
 
@@ -74,16 +74,16 @@ final class MediaControls {
     }
 
     func isPlaying(_ app: AudioApp) -> Bool {
-        if let guess = optimistic[app.id], guess.audioWasPlaying == app.isPlaying, guess.date.timeIntervalSinceNow > -15 {
+        if let guess = optimistic[app.id], guess.wasActive == app.isActive, guess.date.timeIntervalSinceNow > -15 {
             return guess.playing
         }
         if let state = scripted[app.id], state.pid == app.pid { return state.playing }
-        return app.isPlaying
+        return app.isActive
     }
 
     func send(_ command: MediaCommand, to app: AudioApp) {
         if command == .togglePlayPause {
-            optimistic[app.id] = Optimistic(playing: !isPlaying(app), audioWasPlaying: app.isPlaying, date: Date())
+            optimistic[app.id] = Optimistic(playing: !isPlaying(app), wasActive: app.isActive, date: Date())
         }
         if isNowPlaying(app) {
             MediaRemote.send(command)

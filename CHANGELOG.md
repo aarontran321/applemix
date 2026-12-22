@@ -6,6 +6,12 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+### Updating
+- Updates now keep the audio permission. Releases are signed with a certificate from this version on, so macOS sees each one as the same app. This update needs the old steps one last time: in **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app's volume and allow it again.
+
+### Mixer
+- A video that starts muted in Chrome, Edge, Brave, Arc or an Electron app now shows up right away, so you can set its volume before you unmute it. No new permission.
+
 ### Performance
 - Less work in the background. When any app starts or stops using audio, checking who it belongs to takes about a third of the time it did, because OrchardMix no longer asks macOS about every running app.
 - Opening the mixer no longer waits for the Launch at Login status.
