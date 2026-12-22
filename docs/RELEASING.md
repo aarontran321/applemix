@@ -2,7 +2,7 @@
 
 1. As you go, add a line for each change under `## [Unreleased]` in [CHANGELOG.md](../CHANGELOG.md).
 2. On an up-to-date, clean `main`, run `Tools/release.sh` (patch), `Tools/release.sh minor`, `major` or an explicit `X.Y.Z`. It runs the tests, sets the version in `Resources/Info.plist` and the Homebrew cask, dates the changelog, commits, tags `vX.Y.Z` and pushes.
-3. The tag starts the [Release workflow](https://github.com/aarontran321/applemix/actions/workflows/release.yml), which builds, signs and checks the app, then publishes `AppleMix-X.Y.Z.zip`, its `.sha256`, and `AppleMix.zip` with the changelog section as the notes.
+3. The tag starts the [Release workflow](https://github.com/aarontran321/orchardmixer/actions/workflows/release.yml), which builds, signs and checks the app, then publishes `OrchardMixer-X.Y.Z.zip`, its `.sha256`, and `OrchardMixer.zip` with the changelog section as the notes.
 
 Signing and notarization use these optional repository secrets. Without a certificate the release is signed ad hoc, and its notes warn that the permission must be allowed again after updating.
 

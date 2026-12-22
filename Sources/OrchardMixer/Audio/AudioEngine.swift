@@ -1,4 +1,4 @@
-import AppleMixCore
+import OrchardMixerCore
 import CoreAudio
 import Foundation
 
@@ -71,7 +71,7 @@ final class AudioEngine {
     /// restart can deadlock it, which ends the call, so its route waits for the devices to go quiet.
     private var callSettle: DispatchWorkItem?
     private var callNeedsRebuild = false
-    /// Kept even while no call has a route: a call can start right after a switch, or AppleMix can.
+    /// Kept even while no call has a route: a call can start right after a switch, or OrchardMixer can.
     private var lastDeviceChange = ProcessInfo.processInfo.systemUptime
     /// Held keys whose mix changed too soon after the hold. Each gets one retry when the wait is over.
     private var heldRetries: [String: DispatchWorkItem] = [:]
@@ -475,7 +475,7 @@ final class AudioEngine {
         case .authorized, .unavailable:
             break
         case .denied:
-            errors[key] = "System Audio Recording permission is off for AppleMix"
+            errors[key] = "System Audio Recording permission is off for OrchardMixer"
             return
         case .undetermined:
             errors[key] = "Waiting for System Audio Recording permission"
@@ -648,7 +648,7 @@ final class AudioEngine {
             }
             let oldErrors = self.errors
             for key in self.mixes.keys where !self.hasRoute(key) {
-                self.errors[key] = "System Audio Recording permission is off for AppleMix"
+                self.errors[key] = "System Audio Recording permission is off for OrchardMixer"
             }
             if self.errors != oldErrors { self.onChange?() }
         }

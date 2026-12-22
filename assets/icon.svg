@@ -1,4 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#4f46e5"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">A</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+  <!-- An apple built from volume bars. Flat: two colors, no gradients. After an edit, run scripts/make-icon.swift. -->
+  <path id="tile" fill="#f0402f" d="M924.0 512.0L924.0 639.7C924.0 721.5 924.0 762.5 910.1 806.5C892.6 854.7 854.7 892.6 806.5 910.1C762.5 924.0 721.5 924.0 639.7 924.0L384.3 924.0C302.5 924.0 261.5 924.0 217.5 910.1C169.3 892.6 131.4 854.7 113.9 806.5C100.0 762.5 100.0 721.5 100.0 639.7L100.0 384.3C100.0 302.5 100.0 261.5 113.9 217.5C131.4 169.3 169.3 131.4 217.5 113.9C261.5 100.0 302.5 100.0 384.3 100.0L639.7 100.0C721.5 100.0 762.5 100.0 806.5 113.9C854.7 131.4 892.6 169.3 910.1 217.5C924.0 261.5 924.0 302.5 924.0 384.3Z"/>
+  <g fill="#fff4e6">
+    <rect x="240" y="430" width="118" height="272" rx="59"/>
+    <rect x="382" y="386" width="118" height="396" rx="59"/>
+    <rect x="524" y="386" width="118" height="396" rx="59"/>
+    <rect x="666" y="430" width="118" height="272" rx="59"/>
+    <path d="M512 364V323A95 95 0 0 1 607 228H648V269A95 95 0 0 1 553 364Z"/>
+  </g>
 </svg>

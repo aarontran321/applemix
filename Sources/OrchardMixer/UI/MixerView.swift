@@ -1,5 +1,5 @@
 import AppKit
-import AppleMixCore
+import OrchardMixerCore
 import ServiceManagement
 import SwiftUI
 
@@ -853,7 +853,7 @@ private struct MixerFooter: View {
             // Centres the round button on the leading column.
             .padding(.leading, Layout.tilePadH - (Layout.chipHeight - Layout.lead) / 2)
             .background {
-                Button("Quit Apple Mix") { NSApp.terminate(nil) }
+                Button("Quit OrchardMixer") { NSApp.terminate(nil) }
                     .keyboardShortcut("q", modifiers: .command)
                     .opacity(0)
                     .frame(width: 0, height: 0)
@@ -911,7 +911,7 @@ private struct MixerFooter: View {
                 }
             }
             MixerMenuGroup {
-                MixerMenuRow(title: "Quit Apple Mix…", symbol: "xmark.circle") {
+                MixerMenuRow(title: "Quit OrchardMixer…", symbol: "xmark.circle") {
                     NSApp.terminate(nil)
                 }
             }

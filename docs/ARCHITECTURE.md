@@ -1,4 +1,4 @@
-# AppleMix — architecture
+# OrchardMixer — architecture
 
 A menu bar per-app volume mixer for macOS 14.4+. No kernel extension, no virtual audio driver:
 it uses the public **Core Audio process tap** API (`AudioHardwareCreateProcessTap` + `CATapDescription`).
@@ -84,9 +84,9 @@ Per-app granularity is the limit: YouTube in Chrome and Spotify are separate (go
 ## Module ownership and contracts
 
 ```
-Sources/AppleMixCore/EQ.swift    10-band curve, presets, biquad math, unity rule
-Sources/AppleMix/
-  App/AppleMixApp.swift          @main, app delegate, lifecycle               (lead)
+Sources/OrchardMixerCore/EQ.swift    10-band curve, presets, biquad math, unity rule
+Sources/OrchardMixer/
+  App/OrchardMixerApp.swift          @main, app delegate, lifecycle               (lead)
   App/MixerPanel.swift           menu bar icon and mixer window
   Audio/CoreAudioUtils.swift     typed AudioObject property get/set helpers    (Engine worker)
   Audio/ProcessTap.swift         one tap + aggregate device + IOProc + gain + EQ (Engine worker)
@@ -196,7 +196,7 @@ final class AudioProcessMonitor {
   aggregate start). Verified with a gap counter in the IO block: with warm routes, 1 → 0.9 → 0.5 → 0.2 → 0 → 0.7×2
   showed 0 gaps and exact gains. When measuring gain changes on a warm route, reset the peaks ~0.5 s after the
   change, or the gain ramp from the previous value inflates the reading.
-- **Never list or tap AppleMix itself** (or another AppleMix instance): its output is other apps' re-played audio.
+- **Never list or tap OrchardMixer itself** (or another OrchardMixer instance): its output is other apps' re-played audio.
 - **Leave a call's audio alone while it restarts.** When the default input or output changes, `avconferenced`
   restarts its audio (about 0.35 s on AirPods). On 2026-12-22 the mixer switched the output to AirPods, macOS
   moved the input there 36 ms later, and 94 ms after that `CallMicrophone` moved it back while the FaceTime
@@ -211,9 +211,9 @@ final class AudioProcessMonitor {
   (found by disassembling `HALS_Device::HasProperty`; it is what systemsoundserverd uses). Set on the output
   device and the aggregate when a route starts. Verify with
   `log show --process coreaudiod | grep "ducked with a combined volume scalar"`: our pid should read 1.000000.
-  It is per process, so apps routed through AppleMix are not ducked during calls.
+  It is per process, so apps routed through OrchardMixer are not ducked during calls.
 - A process tap can't observe audio that another process re-plays from a tap (feedback protection), so
-  verify routes by measuring inside the IO callback, not by tapping AppleMix itself.
+  verify routes by measuring inside the IO callback, not by tapping OrchardMixer itself.
 - **Screen shares send the original volume.** For a FaceTime share, `replayd` makes its own process tap on the shared
   apps (`SCAudioCaptureSession newAudioTap… includedPidsList`), and a tap hears an app before our gain. Our replay
   belongs to our pid, which isn't on that list. No public API changes what another process's tap hears.
@@ -229,7 +229,7 @@ final class AudioProcessMonitor {
   hits the system now-playing app; `MRMediaRemoteSendCommandToApp` ignores its bundle ID. The `GetNowPlaying*`
   calls return nothing and the now-playing notifications never arrive. `MRNowPlayingRequest
   .localNowPlayingPlayerPath` does answer, but only once per process (the value never updates), so
-  `MediaControls` reads it from a fresh `AppleMix --now-playing` child (~20 ms) on menu open and after
+  `MediaControls` reads it from a fresh `OrchardMixer --now-playing` child (~20 ms) on menu open and after
   playback changes. Its `localIsPlaying`/`localPlaybackState` are stale; use Core Audio plus Spotify/Music's
   distributed notifications. Web audio's now-playing client is a helper (`com.apple.WebKit.GPU`), so map it
   with the responsible PID. Browsers register as now-playing a few seconds after audio starts, and Chrome

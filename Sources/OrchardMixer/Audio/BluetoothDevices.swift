@@ -114,7 +114,7 @@ final class BluetoothDevices {
     private var connectSessions: [String: BluetoothConnectSession] = [:]
 
     // Keep synchronous Bluetooth IPC and the device objects themselves off the main thread.
-    private let queue = DispatchQueue(label: "dev.applemix.bluetooth", autoreleaseFrequency: .workItem)
+    private let queue = DispatchQueue(label: "dev.orchardmixer.bluetooth", autoreleaseFrequency: .workItem)
 
     func setMenuOpen(_ open: Bool) {
         menuOpen = open
