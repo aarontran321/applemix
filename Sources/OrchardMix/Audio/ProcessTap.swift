@@ -322,7 +322,7 @@ private func makeIOBlock(channels: Int, outLeft leftIndex: Int, outRight rightIn
         // Fall back to the first pair if the preferred channels aren't present in this buffer list.
         let outLeft = Channel(outputs, leftIndex) ?? Channel(outputs, 0)
         let outRight = Channel(outputs, rightIndex) ?? Channel(outputs, 1)
-        // Off or flat leaves this nil: the callback copies at unity and does not run the filters.
+        // Flat leaves this nil: the callback copies at unity and does not run the filters.
         let setup = eqOn.pointee == 0 ? nil : eqSetup.pointee
         var wrote = false
         if outputs.count == 1, outputs[0].mNumberChannels == 1, count == 2,

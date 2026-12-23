@@ -12,6 +12,21 @@ import Testing
     #expect(!HeldMixerRow.keepSilent(pinned: false, held: false, showOnlyPlaying: true, ignored: false))
 }
 
+@Test func stoppedMediaStaysButShortSoundsDoNot() {
+    #expect(HeldMixerRow.holdsAfterStop(isMedia: true, playedFor: 0))
+    #expect(HeldMixerRow.holdsAfterStop(isMedia: false, playedFor: 60))
+    #expect(!HeldMixerRow.holdsAfterStop(isMedia: false, playedFor: 1))
+}
+
+@Test func musicPlayersStayUntilDismissedOrQuit() {
+    #expect(HeldMixerRow.keepsPlayer("com.spotify.client", pid: 10, dismissedPID: nil))
+    #expect(!HeldMixerRow.keepsPlayer("com.spotify.client", pid: 10, dismissedPID: 10))
+    // Reopened after the row was removed.
+    #expect(HeldMixerRow.keepsPlayer("com.spotify.client", pid: 11, dismissedPID: 10))
+    #expect(!HeldMixerRow.keepsPlayer("com.spotify.client", pid: 0, dismissedPID: nil))
+    #expect(!HeldMixerRow.keepsPlayer("com.google.Chrome", pid: 10, dismissedPID: nil))
+}
+
 @Test func ignoreStillHidesAHeldRow() {
     #expect(!HeldMixerRow.keepSilent(pinned: false, held: true, showOnlyPlaying: true, ignored: true))
     #expect(!HeldMixerRow.keepSilent(pinned: true, held: true, showOnlyPlaying: false, ignored: true))

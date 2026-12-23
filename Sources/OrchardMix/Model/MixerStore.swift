@@ -9,7 +9,7 @@ struct AppSettings: Codable, Equatable {
     var boost: Float = 1
     var deviceUID: String?
     var pinned = false
-    /// Off and flat until the user turns it on. Remembered with the rest of the mix.
+    /// Flat until the user shapes it. Remembered with the rest of the mix.
     var eq = EQSettings.off
 
     static let boostLevels: [Float] = [1, 2, 3, 4]
@@ -96,6 +96,7 @@ final class MixerStore {
     private static let settingsKey = "appSettings"
     private static let playingKey = "showOnlyPlaying"
     private static let ignoredKey = "ignoredApps"
+    private static let equalizerKey = "showEqualizer"
 
     /// Saved settings by app. Views read them through `boxes` and `pinnedKeys`; change them only with `store`.
     @ObservationIgnored private var settings: [String: AppSettings] = [:]
@@ -110,8 +111,14 @@ final class MixerStore {
     @ObservationIgnored private var placeholderNames: [String: String] = [:]
     private var ignored: [String: IgnoredAppInfo] = [:]
     private var sortedApps: [AudioApp] = []
-    /// Apps the user paused or muted from the mixer. Session-only, so a relaunch starts clean.
+    /// Apps that stopped, or that the user paused or muted from the mixer. Session-only, so a relaunch starts clean.
     private var held: [String: HeldApp] = [:]
+    /// Rows the user removed, by the process they were. Until the app plays again.
+    private var dismissed: [String: (pid: pid_t, date: Date)] = [:]
+    /// Since when each app has been playing, as far as the mixer has seen.
+    @ObservationIgnored private var activeSince: [String: Date] = [:]
+    /// What was playing when the mixer closed. Clicking a browser to stop its video closes the mixer first.
+    @ObservationIgnored private var playingAtClose: (date: Date, apps: [AudioApp])?
     @ObservationIgnored private var recency: [String: Int] = [:]
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var holdIdleSince: [String: Date] = [:]
@@ -133,6 +140,16 @@ final class MixerStore {
         didSet { UserDefaults.standard.set(showOnlyPlaying, forKey: Self.playingKey) }
     }
 
+    /// Off hides the equalizer and plays every app without it. Saved curves are kept for when it's back on.
+    var showEqualizer = UserDefaults.standard.object(forKey: equalizerKey) as? Bool ?? true {
+        didSet {
+            guard showEqualizer != oldValue else { return }
+            UserDefaults.standard.set(showEqualizer, forKey: Self.equalizerKey)
+            for app in sortedApps { apply(settings(for: app), to: app) }
+            monitor.setIdleWatch(keysNeedingTap())
+        }
+    }
+
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.settingsKey),
            let saved = try? JSONDecoder().decode([String: AppSettings].self, from: data) {
@@ -146,11 +163,13 @@ final class MixerStore {
             ignored = saved.filter { !$0.key.hasPrefix("pid:") }
         }
         monitor.onChange = { [weak self] in self?.syncApps() }
+        monitor.onRunningAppsChange = { [weak self] in self?.refreshHolds() }
         engine.onChange = { [weak self] in
             guard let self else { return }
             self.errors = self.engine.errors
         }
         output.onChange = { [weak self] in self?.syncOutput() }
+        media.onPlayerStarted = { [weak self] in self?.dismissed[$0] = nil }
         // Menu starts closed: no device-list walk, no process-list listeners, no login
         // check. Apps saved below 100% are the only ones watched, so they still get a tap
         // when they play.
@@ -160,11 +179,15 @@ final class MixerStore {
     }
 
     /// True when this mix must keep a tap while the app is playing. 100% on the default
-    /// device does not. EQ stays off the route until the panel is shown.
+    /// device does not.
     private func needsTap(_ value: AppSettings) -> Bool {
-        let eq = EQFeature.surfaced ? value.eq : EQSettings.off
-        return MixRoute.plan(volume: value.volume, muted: value.muted, boost: value.boost,
-                             deviceUID: value.deviceUID, eq: eq, playing: true) == .engaged
+        MixRoute.plan(volume: value.volume, muted: value.muted, boost: value.boost,
+                      deviceUID: value.deviceUID, eq: routeEQ(value), playing: true) == .engaged
+    }
+
+    /// The curve the route hears: none while the equalizer is off in settings.
+    private func routeEQ(_ value: AppSettings) -> EQSettings {
+        showEqualizer ? value.eq : .off
     }
 
     private func keysNeedingTap() -> Set<String> {
@@ -174,11 +197,11 @@ final class MixerStore {
         })
     }
 
-    /// Playing apps, then pinned silent ones, then apps paused or muted from the mixer.
-    /// Ignored apps are excluded. Apps that merely stopped on their own are not held.
+    /// Playing apps, then pinned silent ones, then open music players, then apps that stopped a moment ago.
+    /// Ignored apps are excluded.
     var rows: [MixerRow] {
         var result: [MixerRow] = []
-        let live = sortedApps.filter { !isIgnored($0.id) }
+        let live = sortedApps.filter { !isIgnored($0.id) && !($0.isActive && isDismissed($0)) }
         let playing = live.filter(\.isActive)
         result.append(contentsOf: playing.map { MixerRow(app: $0) })
 
@@ -200,6 +223,11 @@ final class MixerStore {
             let placeholder = AudioApp(id: key, name: name, pid: 0, processObjectIDs: [], isPlaying: false)
             result.append(MixerRow(app: placeholder))
             seen.insert(key)
+        }
+
+        for app in live where !app.isActive && !seen.contains(app.id) && keepsPlayer(app) {
+            result.append(MixerRow(app: app))
+            seen.insert(app.id)
         }
 
         for key in held.keys.sorted() where !seen.contains(key) && ignored[key] == nil {
@@ -287,8 +315,65 @@ final class MixerStore {
         pinnedKeys.contains(app.id)
     }
 
+    /// A quiet app that keeps its place among the playing ones without being pinned.
     func isHeld(_ app: AudioApp) -> Bool {
-        held[app.id] != nil
+        held[app.id] != nil || keepsPlayer(app)
+    }
+
+    private func keepsPlayer(_ app: AudioApp) -> Bool {
+        HeldMixerRow.keepsPlayer(app.id, pid: app.pid, dismissedPID: dismissed[app.id]?.pid)
+    }
+
+    /// Take a quiet row off the list until the app plays again.
+    func dismiss(_ app: AudioApp) {
+        let live = sortedApps.first { $0.id == app.id } ?? app
+        dropHold(app.id)
+        guard live.isActive || HeldMixerRow.musicPlayers.contains(app.id) else { return }
+        let date = Date()
+        dismissed[app.id] = (live.pid, date)
+        guard live.isActive else { return }
+        // Paused, but the app hasn't let go of its audio yet. Never hide one that keeps making sound.
+        DispatchQueue.main.asyncAfter(deadline: .now() + HeldMixerRow.lingerLimit) { [weak self] in
+            // It may have been removed again since, with a wait of its own.
+            guard let self, self.dismissed[app.id]?.date == date,
+                  self.sortedApps.contains(where: { $0.id == app.id && $0.isActive }) else { return }
+            self.dismissed[app.id] = nil
+        }
+    }
+
+    private func isDismissed(_ app: AudioApp) -> Bool {
+        dismissed[app.id]?.pid == app.pid
+    }
+
+    /// A removed app started playing again. Reopening the mixer lists every playing app as new, including
+    /// one that is only slow to let go of its audio, so that alone doesn't count.
+    private func restoreIfRestarted(_ app: AudioApp, wasActive: Bool?) {
+        guard app.isActive, wasActive != true, let removed = dismissed[app.id] else { return }
+        if wasActive == false || menuListReady || Date().timeIntervalSince(removed.date) > HeldMixerRow.lingerLimit {
+            dismissed[app.id] = nil
+        }
+    }
+
+    /// True as soon as the app is paused, even while a browser still holds its audio open.
+    func canDismiss(_ app: AudioApp) -> Bool {
+        guard !isPinned(app), isHeld(app) else { return false }
+        return !app.isActive || media.supports(app) && !media.isPlaying(app)
+    }
+
+    private func staysAfterStop(_ app: AudioApp) -> Bool {
+        guard !app.id.hasPrefix("pid:"), !isDismissed(app),
+              !CallAttribution.isCallApp(app.id), !CallAttribution.isCallService(app.id) else { return false }
+        let playedFor = activeSince[app.id].map { Date().timeIntervalSince($0) } ?? 0
+        return HeldMixerRow.holdsAfterStop(isMedia: media.supports(app), playedFor: playedFor)
+    }
+
+    /// Hold the rows of `playing` that `apps` no longer has playing. `refreshHolds` drops them later.
+    private func holdStopped(_ playing: [AudioApp], in apps: [AudioApp], since: Date) {
+        let active = Set(apps.filter(\.isActive).map(\.id))
+        for app in playing where !active.contains(app.id) && !isIgnored(app.id) && held[app.id] == nil {
+            held[app.id] = HeldApp(name: app.name, pid: app.pid)
+            holdIdleSince[app.id] = since
+        }
     }
 
     /// Play or pause from the mixer. Pausing keeps the row so Play stays reachable.
@@ -306,7 +391,7 @@ final class MixerStore {
         let live = sortedApps.first(where: { $0.id == app.id }) ?? app
         engine.prepare(key: live.id, processObjectIDs: live.processObjectIDs,
                        volume: value.volume, muted: value.muted, boost: value.boost,
-                       deviceUID: value.deviceUID, eq: EQFeature.surfaced ? value.eq : .off,
+                       deviceUID: value.deviceUID, eq: routeEQ(value),
                        playing: live.isPlaying)
     }
 
@@ -356,22 +441,14 @@ final class MixerStore {
         update(app, value)
     }
 
-    func setEQEnabled(_ enabled: Bool, for app: AudioApp) {
-        var value = settings(for: app)
-        guard value.eq.isEnabled != enabled else { return }
-        value.eq.isEnabled = enabled
-        update(app, value)
-    }
-
     func setEQBand(_ index: Int, _ gain: Float, for app: AudioApp) {
         var value = settings(for: app)
-        let next = EQSettings.clamp(gain)
+        let next = EQSettings.snapped(gain)
         guard value.eq.bands.indices.contains(index), value.eq.bands[index] != next else { return }
         value.eq.bands[index] = next
         update(app, value)
     }
 
-    /// Built-in curves turn the EQ on. Flat stays on the unity path because every band is 0 dB.
     func applyEQPreset(_ preset: EQPreset, for app: AudioApp) {
         var value = settings(for: app)
         let next = preset.settings
@@ -471,11 +548,10 @@ final class MixerStore {
             return
         }
         // Pinned silent apps stay settable in the UI but must not grow a warm route.
-        // Saved curves stay in settings. While EQ is hidden, the route hears .off.
         engine.apply(key: app.id, processObjectIDs: app.processObjectIDs,
                      volume: value.volume, muted: value.muted,
                      boost: value.boost, deviceUID: value.deviceUID,
-                     eq: EQFeature.surfaced ? value.eq : .off, playing: app.isPlaying)
+                     eq: routeEQ(value), playing: app.isPlaying)
     }
 
     private func syncApps() {
@@ -493,12 +569,19 @@ final class MixerStore {
         revision += 1
         for app in apps {
             if previous[app.id] != app.isActive { recency[app.id] = revision }
+            restoreIfRestarted(app, wasActive: previous[app.id])
             if isIgnored(app.id) {
                 engine.remove(key: app.id)
                 continue
             }
             apply(settings[app.id] ?? AppSettings(), to: app)
         }
+        if menuListReady {
+            holdStopped(sortedApps.filter { $0.isActive && staysAfterStop($0) }, in: apps, since: Date())
+        }
+        // Already playing when the mixer opened: there is no telling since when, so not a short sound.
+        let now = menuListReady ? Date() : .distantPast
+        activeSince = Dictionary(uniqueKeysWithValues: apps.filter(\.isActive).map { ($0.id, activeSince[$0.id] ?? now) })
         sortedApps = apps.sorted { lhs, rhs in
             if lhs.isActive != rhs.isActive { return lhs.isActive }
             let left = recency[lhs.id, default: 0]
@@ -581,6 +664,8 @@ final class MixerStore {
     func menuOpened() {
         monitor.setMenuOpen(true)
         menuListReady = true
+        if let last = playingAtClose { holdStopped(last.apps, in: sortedApps, since: last.date) }
+        playingAtClose = nil
         syncDevices()
         bluetooth.setMenuOpen(true)
         callMicrophone.setMenuOpen(true)
@@ -599,6 +684,7 @@ final class MixerStore {
     /// Menu closed: drop the device list, stop watching apps that are at 100%,
     /// and drop connect errors.
     func menuClosed() {
+        playingAtClose = (Date(), sortedApps.filter { $0.isActive && staysAfterStop($0) })
         menuListReady = false
         media.cancelFollowUps()
         placeholderNames.removeAll()

@@ -15,7 +15,7 @@ enum Layout {
     static let base: CGFloat = 12
 
     // Panel
-    static let width: CGFloat = 320
+    static let width: CGFloat = 344
     static let panelInset: CGFloat = 10
     /// Gap between tiles.
     static let rowGap: CGFloat = 8
@@ -46,8 +46,10 @@ enum Layout {
     static let routeError: CGFloat = 30
     static let maxList: CGFloat = 6 * row + 6 * rowGap + caption
     static let volumeStep: Float = 0.05
-    /// Expanded 10-band panel under one app row. Unused while the equalizer is backlogged.
-    static let eqPanel: CGFloat = 200
+    // Equalizer, opened under one app row
+    static let eqTrack: CGFloat = 84
+    static let eqLabel: CGFloat = 12
+    static let eqPanel: CGFloat = line + snug + eqTrack + 2 * (eqLabel + hair)
 }
 
 /// Corner radii. Nested corners are concentric: inner radius = outer radius - inset.

@@ -82,7 +82,8 @@ struct MixerMenuRow: View {
     enum Kind { case action, choice, toggle }
 
     let title: String
-    let symbol: String
+    /// Leave out only when no row in the menu has one, or the titles don't line up.
+    var symbol: String?
     var checked = false
     var enabled = true
     var kind: Kind = .action
@@ -98,9 +99,11 @@ struct MixerMenuRow: View {
             if dismissOnClick { MixerMenuPresenter.shared.dismiss() }
         } label: {
             HStack(spacing: MixerMenuLayout.gap) {
-                Image(systemName: symbol)
-                    .font(Fonts.symbol)
-                    .frame(width: MixerMenuLayout.symbol)
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(Fonts.symbol)
+                        .frame(width: MixerMenuLayout.symbol)
+                }
                 Text(title)
                     .font(.system(size: 13, weight: checked ? .semibold : .medium))
                     .lineLimit(1)

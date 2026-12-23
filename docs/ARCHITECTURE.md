@@ -30,7 +30,7 @@ A route is:
    `kAudioAggregateDeviceTapAutoStartKey = 1`).
 3. Install an IOProc (`AudioDeviceCreateIOProcIDWithBlock`, on the device thread) that copies the tap's
    input buffers to the output buffers multiplied by a gain (smoothed per buffer to avoid zipper noise),
-   then `AudioDeviceStart`. If that app's EQ is on and not flat, the same callback runs a 10-band
+   then `AudioDeviceStart`. If that app's EQ is not flat, the same callback runs a 10-band
    peaking EQ on the samples it just wrote.
 4. When the app stops playing at 100%, the chain is torn down after the idle grace.
 
@@ -39,18 +39,21 @@ Mute uses the same chain with gain 0 (simple, and avoids a second code path).
 ### Per-app EQ
 
 Each app has one 10-band graphic EQ (32 Hz–16 kHz, ±12 dB) with built-in presets.
-It starts **off and flat**. The panel only stores a curve; it does not create a tap by itself.
+It starts **flat**, which is the same as off. Opening the panel does not create a tap.
+
+**Equalizer** in the settings menu (`MixerStore.showEqualizer`, on by default) hides the buttons and hands
+every route `EQSettings.off`. Saved curves stay in settings and apply again when it is turned back on.
 
 The IO callback reads a `vDSP_biquad` setup pointer. Changing a band builds the new setup off the
 callback and swaps that pointer in on the tap's queue, between callbacks. Flat (every band within
-0.05 dB of 0) or off skips the filters entirely, so the copy stays bit-identical to unity gain.
+0.05 dB of 0) skips the filters entirely, so the copy stays bit-identical to unity gain.
 
 That unused state stays inside the unity rule:
 
 - An app at 100% (unmuted, unboosted, default device) is **not** kept routed just because an EQ
-  exists and is off or flat. Playing apps at 100% stay untapped; a leftover warm route's
+  exists and is flat. Playing apps at 100% stay untapped; a leftover warm route's
   callback does not run the filters.
-- An EQ that is on and not flat **does** keep a playing app routed at 100%, because otherwise the
+- An EQ that is not flat **does** keep a playing app routed at 100%, because otherwise the
   app would play with no processing. Moving a band only swaps coefficients on the route that is
   already running.
 - A silent app is not tapped for EQ. Settings are saved and applied the next time it plays. The
@@ -118,7 +121,7 @@ final class AudioEngine {
     /// volume >= 1 && !muted && boost == 1 && deviceUID == nil && !playing → released after idleGrace.
     /// The same mix while playing at 100% is not given a new tap. A leftover tap is kept only
     /// while it can stay as-is; a process or device change drops it instead of rebuilding.
-    /// Otherwise a chain exists with that gain. Off or flat EQ never changes this decision.
+    /// Otherwise a chain exists with that gain. A flat EQ never changes this decision.
     /// Calling repeatedly with the same processObjectIDs only updates gain and EQ coefficients (no rebuild).
     /// A different processObjectIDs set rebuilds an engaged tap. A failed or stalled key stays untapped
     /// until the mix itself changes.
@@ -169,7 +172,7 @@ final class AudioProcessMonitor {
 - The system slider never reads the volume back after setting it. That read waits on coreaudiod and was most of its drag cost.
 - No polling timers. Everything is driven by Core Audio property listeners and NSWorkspace notifications. With the menu closed, process-list and device-list listeners exist only for apps that are not at 100%. Login status is read when the menu opens.
 - No audio work for apps that aren't playing, and none for an app at 100% (a leftover route is released 30 s after playback stops or the mix returns to 100%).
-- Pausing or muting from the mixer holds that row for 30 s of silence, or until the app quits. A one-shot drop is scheduled; there is no repeating timer. Apps that stop on their own are not held.
+- An app that stops, or is paused or muted from the mixer, keeps its row for 5 minutes of silence or until it quits (`HeldMixerRow`). A one-shot drop is scheduled; there is no repeating timer. Short sounds are not held. Apps playing when the mixer closes count too, since clicking a browser to stop a video closes the mixer first. Music players keep their row while they run. The × removes a row until the app plays again; it shows as soon as the app is paused, while a browser may still hold its audio open.
 - Realtime IOProc: no allocation, no locks, no Swift runtime calls that allocate; read gain and the EQ setup from raw pointers.
 - Release build with `-Osize`, stripped. Target: < 1 MB binary, ~0% CPU idle, ~15–25 MB RSS.
 

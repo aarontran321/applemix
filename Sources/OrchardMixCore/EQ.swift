@@ -1,8 +1,7 @@
 import Accelerate
 import Foundation
 
-/// Per-app 10-band graphic EQ. Off and flat until the user turns it on.
-/// An off or flat curve does not change audio and must not keep a route alive.
+/// Per-app 10-band graphic EQ. Flat is off: it does not change audio and must not keep a route alive.
 public struct EQSettings: Codable, Equatable {
     public static let bandCount = 10
     public static let minGainDB: Float = -12
@@ -17,26 +16,24 @@ public struct EQSettings: Codable, Equatable {
     public static let frequencyLabels = ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
 
     public var bands: [Float]
-    public var isEnabled: Bool
 
     public static let off = EQSettings()
 
-    public init(bands: [Float] = Array(repeating: 0, count: bandCount), isEnabled: Bool = false) {
+    public init(bands: [Float] = Array(repeating: 0, count: bandCount)) {
         self.bands = Self.normalize(bands)
-        self.isEnabled = isEnabled
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let decoded = try values.decodeIfPresent([Float].self, forKey: .bands) ?? []
-        bands = Self.normalize(decoded)
-        isEnabled = try values.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        // Early versions could save a curve that was switched off. There is no switch now, so it loads flat.
+        let on = try values.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        bands = Self.normalize(on ? decoded : [])
     }
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(clampedBands, forKey: .bands)
-        try values.encode(isEnabled, forKey: .isEnabled)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -50,12 +47,18 @@ public struct EQSettings: Codable, Equatable {
         clampedBands.allSatisfy { abs($0) < Self.flatThreshold }
     }
 
-    /// The curve actually changes sound. Off or flat is unused.
-    public var affectsAudio: Bool { isEnabled && !isFlat }
+    /// The curve actually changes sound.
+    public var affectsAudio: Bool { !isFlat }
 
     public static func clamp(_ gain: Float) -> Float {
         guard gain.isFinite else { return 0 }
         return min(maxGainDB, max(minGainDB, gain))
+    }
+
+    /// Nearest whole dB, in range. A band moves in these steps, so its readout is exact and 0 is easy to hit.
+    public static func snapped(_ gain: Float) -> Float {
+        let step = clamp(gain).rounded()
+        return step == 0 ? 0 : step
     }
 
     public static func normalize(_ gains: [Float]) -> [Float] {
@@ -72,7 +75,7 @@ public enum MixRoute: Equatable {
     /// 100%, unmuted, unboosted, default device, and the EQ is unused.
     /// A silent app whose EQ would shape sound is also unity. A playing app at 100% is not tapped.
     case unity
-    /// Volume, mute, boost, a chosen output, or an EQ that is on and not flat while the app is playing.
+    /// Volume, mute, boost, a chosen output, or an EQ that is not flat while the app is playing.
     /// A saved volume still counts while the app is silent; the tap itself waits until playback.
     case engaged
 
@@ -120,7 +123,7 @@ public enum MixRoute: Equatable {
     public static func plan(volume: Float, muted: Bool, boost: Float, deviceUID: String?,
                             eq: EQSettings, playing: Bool) -> MixRoute {
         let volumeUnity = !muted && volume >= 1 && boost == 1 && deviceUID == nil
-        // A silent app is not tapped for EQ. Flat or off never counts as a reason to route.
+        // A silent app is not tapped for EQ. Flat never counts as a reason to route.
         if volumeUnity && !(playing && eq.affectsAudio) { return .unity }
         return .engaged
     }
@@ -132,38 +135,11 @@ public enum MixRoute: Equatable {
     }
 }
 
-/// Built-in curves. Selecting one turns the EQ on; Flat is still unused for routing.
+/// Built-in curves. A short list on purpose: the bands cover the rest.
 public enum EQPreset: String, CaseIterable, Identifiable {
-    case flat, bassBoost, bassCut, trebleBoost
-    case vocalClarity, podcast, spokenWord
-    case loudness, lateNight, smallSpeakers
-    case rock, pop, electronic, jazz, classical, hipHop, rnb, deep, acoustic
-    case movie
+    case flat, bassBoost, bassCut, trebleBoost, vocalClarity
 
     public var id: String { rawValue }
-
-    public enum Category: String, CaseIterable, Identifiable {
-        case utility = "Utility"
-        case speech = "Speech"
-        case listening = "Listening"
-        case music = "Music"
-        case media = "Media"
-        public var id: String { rawValue }
-    }
-
-    public var category: Category {
-        switch self {
-        case .flat, .bassBoost, .bassCut, .trebleBoost: .utility
-        case .vocalClarity, .podcast, .spokenWord: .speech
-        case .loudness, .lateNight, .smallSpeakers: .listening
-        case .rock, .pop, .electronic, .jazz, .classical, .hipHop, .rnb, .deep, .acoustic: .music
-        case .movie: .media
-        }
-    }
-
-    public static func presets(for category: Category) -> [EQPreset] {
-        allCases.filter { $0.category == category }
-    }
 
     public var name: String {
         switch self {
@@ -172,57 +148,22 @@ public enum EQPreset: String, CaseIterable, Identifiable {
         case .bassCut: "Bass Cut"
         case .trebleBoost: "Treble Boost"
         case .vocalClarity: "Vocal Clarity"
-        case .podcast: "Podcast"
-        case .spokenWord: "Spoken Word"
-        case .loudness: "Loudness"
-        case .lateNight: "Late Night"
-        case .smallSpeakers: "Small Speakers"
-        case .rock: "Rock"
-        case .pop: "Pop"
-        case .electronic: "Electronic"
-        case .jazz: "Jazz"
-        case .classical: "Classical"
-        case .hipHop: "Hip-Hop"
-        case .rnb: "R&B"
-        case .deep: "Deep"
-        case .acoustic: "Acoustic"
-        case .movie: "Movie"
         }
     }
 
-    /// Bands: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k. Enabled so choosing a curve is audible.
+    /// Bands: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k.
     public var settings: EQSettings {
-        EQSettings(bands: gains, isEnabled: true)
-    }
-
-    public static func matching(_ bands: [Float]) -> EQPreset? {
-        let normalized = EQSettings.normalize(bands)
-        return allCases.first { EQSettings.normalize($0.gains) == normalized }
-    }
-
-    private var gains: [Float] {
         switch self {
-        case .flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        case .bassBoost: [5, 5, 4, 1, 0, 0, 0, 0, 1, 0]
-        case .bassCut: [-5, -4, -3, -1, 0, 0, 0, 0, 0, 0]
-        case .trebleBoost: [0, 0, 0, 0, 0, 1, 2, 3, 4, 5]
-        case .vocalClarity: [-3, -2, 0, -2, 1, 3, 4, 3, 1, 0]
-        case .podcast: [-5, -3, -1, 0, 1, 2, 3, 2, 1, 0]
-        case .spokenWord: [-7, -5, -2, -1, 1, 3, 4, 3, 1, 0]
-        case .loudness: [4, 3, 1, 0, -1, -1, 0, 2, 3, 4]
-        case .lateNight: [-5, -3, -1, 0, 1, 1, 2, 1, 0, 0]
-        case .smallSpeakers: [2, 3, 4, 2, 1, 1, 2, 1, 0, 0]
-        case .rock: [3, 2, 1, 0, 0, 1, 2, 2, 2, 1]
-        case .pop: [2, 2, 1, 0, 0, 1, 2, 2, 3, 3]
-        case .electronic: [6, 5, 3, 1, -1, -1, 1, 2, 3, 2]
-        case .jazz: [2, 2, 1, 1, 0, 0, 1, 1, 1, 0]
-        case .classical: [0, 0, 0, 0, 0, 1, 1, 1, 2, 1]
-        case .hipHop: [5, 4, 3, 1, 0, 0, 1, 2, 3, 2]
-        case .rnb: [3, 3, 2, 1, 0, 1, 2, 2, 2, 1]
-        case .deep: [4, 5, 3, 1, -1, -1, 0, 1, 1, 0]
-        case .acoustic: [1, 1, 2, 2, 1, 0, 1, 1, 2, 1]
-        case .movie: [3, 3, 2, 0, -1, 1, 2, 3, 2, 1]
+        case .flat: .off
+        case .bassBoost: EQSettings(bands: [5, 5, 4, 1, 0, 0, 0, 0, 1, 0])
+        case .bassCut: EQSettings(bands: [-5, -4, -3, -1, 0, 0, 0, 0, 0, 0])
+        case .trebleBoost: EQSettings(bands: [0, 0, 0, 0, 0, 1, 2, 3, 4, 5])
+        case .vocalClarity: EQSettings(bands: [-3, -2, 0, -2, 1, 3, 4, 3, 1, 0])
         }
+    }
+
+    public static func matching(_ eq: EQSettings) -> EQPreset? {
+        allCases.first { $0.settings == eq }
     }
 }
 
