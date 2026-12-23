@@ -12,8 +12,8 @@ Free and open source, for macOS 14.4 or later.
 
 ## Install
 
-1. Open **Terminal**: press **⌘ Space**, type **Terminal** and press **Return**.
-2. Copy this line, paste it into Terminal and press **Return**:
+1. Open the **Terminal** app that is already installed on your Mac.
+2. Paste this and press **Return**:
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/aarontran321/orchardmix/main/install.sh | sh
