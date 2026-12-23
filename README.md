@@ -13,30 +13,39 @@ A free, open-source per-app volume mixer for macOS 14.4 or later.
 
 </div>
 
+## Install
+
+**Recommended: one Terminal command.** Open **Terminal** (press **⌘ Space** and type "Terminal"), paste this and press **Return**. It puts OrchardMix in **Applications** and opens it, with no macOS warning:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aarontran321/orchardmix/main/install.sh | sh
+```
+
+**Or use the download button.** macOS blocks the app the first time, so you need to allow it once:
+
+1. Double-click **OrchardMix.zip** in **Downloads** to unzip it. Safari may have done this already.
+2. Drag **OrchardMix** into **Applications** and open it.
+3. macOS says **"OrchardMix" Not Opened**. Click **Done**, not **Move to Trash**.
+4. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**, then confirm.
+
+**Why the warning?** Apple shows it for apps that aren't notarized, which requires a paid Apple developer account. It means Apple hasn't checked OrchardMix, not that it found malware. The Terminal command avoids it because macOS only runs this check on files marked as downloaded, as browsers do. You can read [the install script](install.sh) and all of the app's code here first.
+
 ## Get started
 
-1. **Install.** Paste this into Terminal. It puts OrchardMix in **Applications** and opens it:
+1. **Open the mixer.** Click the speaker icon in the menu bar. Every app that is playing sound has its own slider.
 
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/aarontran321/orchardmix/main/install.sh | sh
-   ```
+2. **Allow System Audio Recording.** macOS asks the first time you change an app's sound. OrchardMix needs this for its volume and equalizer, and restarts itself once after you allow it. It never records or saves audio.
 
-2. **Open the mixer.** Click the speaker icon in the menu bar. Every app that is playing sound has its own slider.
+To update, run the Terminal command again. The settings menu (gear icon) shows your version; click it to see if there is a newer one. Updating keeps your settings and the audio permission.
 
-3. **Allow System Audio Recording.** macOS asks the first time you change an app's sound. OrchardMix needs this for its volume and equalizer, and restarts itself once after you allow it. It never records or saves audio.
-
-To update, run the same command again. The settings menu (gear icon) shows your version; click it to see if there is a newer one. Updating keeps your settings and the audio permission.
-
-### Other ways to install
-
-[Download the zip](https://github.com/aarontran321/orchardmix/releases/latest/download/OrchardMix.zip), unzip it and drag **OrchardMix** into **Applications**. Or use [Homebrew](https://brew.sh):
+### Homebrew
 
 ```bash
 brew tap aarontran321/orchardmix https://github.com/aarontran321/orchardmix
 brew install --cask aarontran321/orchardmix/orchardmix
 ```
 
-With either of these, macOS blocks the first launch because OrchardMix isn't notarized by Apple. Open it once, click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Homebrew updates with `brew upgrade --cask orchardmix`.
+macOS blocks the first launch here too, so follow steps 3 and 4 under [Install](#install). Update with `brew upgrade --cask orchardmix`.
 
 ## What it does
 
@@ -72,7 +81,7 @@ If you picked a microphone inside the call app itself, change it there to your M
 | Problem | Fix |
 |---|---|
 | Apps go quiet or silent when you change their volume or equalizer | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app and allow it again. |
-| macOS won't open OrchardMix | Go to **System Settings → Privacy & Security** and click **Open Anyway**. |
+| macOS won't open OrchardMix | Click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. See [Install](#install). |
 | An app isn't in the list | It shows up once it plays sound. Videos that start muted in Chrome, Edge, Brave and Arc show up right away. If **Show Only Playing Apps** is on in settings, turn it off to see quiet apps. |
 | Sound gets worse during a call | See [Calls on AirPods and Bluetooth headphones](#calls-on-airpods-and-bluetooth-headphones). |
 | I want a slider per browser tab | macOS only offers one per app, so all tabs in a browser share a slider. |
