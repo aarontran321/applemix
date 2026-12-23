@@ -6,6 +6,10 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+### Mixer
+- Each app remembers the last equalizer curve you made by hand. Try a preset, then pick **Custom** in the preset menu to get yours back.
+- The settings menu shows which version you have. Click it to see all versions on GitHub.
+
 ## [0.2.1] — 2026-12-22
 
 ### Mixer

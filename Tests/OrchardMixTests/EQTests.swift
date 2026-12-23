@@ -105,6 +105,14 @@ import Testing
     #expect(EQPreset.matching(EQSettings(bands: [1])) == nil)
 }
 
+@Test func customKeepsTheLastHandMadeCurve() {
+    let mine = EQSettings(bands: [2])
+    #expect(EQPreset.custom(afterEditing: mine, previous: nil) == mine)
+    // Dragging a band past a preset's curve is not making that preset.
+    #expect(EQPreset.custom(afterEditing: EQPreset.bassBoost.settings, previous: mine) == mine)
+    #expect(EQPreset.custom(afterEditing: .off, previous: mine) == nil)
+}
+
 @Test func nyquistBandsAreUnityAndZeroGainPeakingIsNormalized() {
     let coeffs = EQMath.coefficients(gains: Array(repeating: 6, count: 10), sampleRate: 8_000)
     #expect(coeffs.count == 50)

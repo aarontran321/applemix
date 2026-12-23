@@ -856,6 +856,8 @@ private struct CallQualityBanner: View {
 private struct MixerFooter: View {
     @Bindable var store: MixerStore
     @State private var hoveringGear = false
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    private static let releases = URL(string: "https://github.com/aarontran321/orchardmix/releases")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -928,6 +930,13 @@ private struct MixerFooter: View {
                 }
             }
             MixerMenuGroup {
+                // Opens in the browser, so the app itself stays offline.
+                if let version = Self.version {
+                    MixerMenuRow(title: "Version \(version)", symbol: "info.circle") {
+                        NSWorkspace.shared.open(Self.releases)
+                    }
+                    .help("See all versions on GitHub")
+                }
                 MixerMenuRow(title: "Quit OrchardMix…", symbol: "xmark.circle") {
                     NSApp.terminate(nil)
                 }

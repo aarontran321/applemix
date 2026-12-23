@@ -165,6 +165,13 @@ public enum EQPreset: String, CaseIterable, Identifiable {
     public static func matching(_ eq: EQSettings) -> EQPreset? {
         allCases.first { $0.settings == eq }
     }
+
+    /// The app's Custom curve after a band was moved: the curve itself, unless it is a preset's. Moving every
+    /// band back to 0 by hand clears it. Picking a preset doesn't come through here, so Custom survives that.
+    public static func custom(afterEditing eq: EQSettings, previous: EQSettings?) -> EQSettings? {
+        if eq.isFlat { return nil }
+        return matching(eq) == nil ? eq : previous
+    }
 }
 
 /// Peaking biquads (Audio EQ Cookbook, Q = 1.4) packed for `vDSP_biquad`.

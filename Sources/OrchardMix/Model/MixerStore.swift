@@ -11,6 +11,8 @@ struct AppSettings: Codable, Equatable {
     var pinned = false
     /// Flat until the user shapes it. Remembered with the rest of the mix.
     var eq = EQSettings.off
+    /// The curve last made by hand, so the preset menu can bring it back after a preset.
+    var customEQ: EQSettings?
 
     static let boostLevels: [Float] = [1, 2, 3, 4]
 
@@ -19,7 +21,7 @@ struct AppSettings: Codable, Equatable {
 
     /// Mix controls only — pin alone still needs to persist. An unused EQ is not a mix change.
     var isDefaultMix: Bool {
-        volume == 1 && !muted && boost == 1 && deviceUID == nil && eq == .off
+        volume == 1 && !muted && boost == 1 && deviceUID == nil && eq == .off && customEQ == nil
     }
 
     var shouldPersist: Bool { !isDefaultMix || pinned }
@@ -35,6 +37,9 @@ extension AppSettings {
         deviceUID = try values.decodeIfPresent(String.self, forKey: .deviceUID)
         pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         eq = try values.decodeIfPresent(EQSettings.self, forKey: .eq) ?? .off
+        // 0.2.1 saved a hand-made curve only as the current one.
+        customEQ = try values.decodeIfPresent(EQSettings.self, forKey: .customEQ)
+            ?? EQPreset.custom(afterEditing: eq, previous: nil)
     }
 }
 
@@ -446,14 +451,15 @@ final class MixerStore {
         let next = EQSettings.snapped(gain)
         guard value.eq.bands.indices.contains(index), value.eq.bands[index] != next else { return }
         value.eq.bands[index] = next
+        value.customEQ = EQPreset.custom(afterEditing: value.eq, previous: value.customEQ)
         update(app, value)
     }
 
-    func applyEQPreset(_ preset: EQPreset, for app: AudioApp) {
+    /// A preset, or the app's own Custom curve.
+    func applyEQ(_ eq: EQSettings, for app: AudioApp) {
         var value = settings(for: app)
-        let next = preset.settings
-        guard value.eq != next else { return }
-        value.eq = next
+        guard value.eq != eq else { return }
+        value.eq = eq
         update(app, value)
     }
 
