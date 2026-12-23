@@ -10,6 +10,9 @@ a minor bump may change how things look or behave.
 - Each app remembers the last equalizer curve you made by hand. Try a preset, then pick **Custom** in the preset menu to get yours back.
 - The settings menu shows which version you have. Click it to see all versions on GitHub.
 
+### Performance
+- An app dragged almost to 100% now counts as 100%, so OrchardMix leaves its sound alone instead of processing it for no reason.
+
 ## [0.2.1] — 2026-12-22
 
 ### Mixer

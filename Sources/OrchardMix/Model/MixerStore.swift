@@ -30,7 +30,9 @@ struct AppSettings: Codable, Equatable {
 extension AppSettings {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        volume = try values.decodeIfPresent(Float.self, forKey: .volume) ?? 1
+        let savedVolume = try values.decodeIfPresent(Float.self, forKey: .volume) ?? 1
+        // Out of range is left alone here: the store drops those settings.
+        volume = (0...1).contains(savedVolume) ? MixRoute.level(savedVolume) : savedVolume
         muted = try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         let savedBoost = try values.decodeIfPresent(Float.self, forKey: .boost) ?? 1
         boost = Self.boostLevels.contains(savedBoost) ? savedBoost : 1
@@ -409,14 +411,14 @@ final class MixerStore {
 
     func setVolume(_ volume: Float, for app: AudioApp) {
         var value = settings(for: app)
-        value.volume = min(1, max(0, volume))
+        value.volume = MixRoute.level(volume)
         if value.muted && volume > 0 { value.muted = false }
         update(app, value)
     }
 
     func adjustVolume(step: Float, for app: AudioApp) {
         let current = settings(for: app)
-        let next = min(1, max(0, current.volume + step))
+        let next = MixRoute.level(current.volume + step)
         var value = current
         value.volume = next
         if step > 0 && value.muted { value.muted = false }

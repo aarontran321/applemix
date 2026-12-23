@@ -79,6 +79,13 @@ public enum MixRoute: Equatable {
     /// A saved volume still counts while the app is silent; the tap itself waits until playback.
     case engaged
 
+    /// Anything the mixer shows as 100% is 100%. A drag that ends a hair short would otherwise keep a route
+    /// running for a difference nobody can hear.
+    public static func level(_ volume: Float) -> Float {
+        let level = min(1, max(0, volume))
+        return level >= 0.995 ? 1 : level
+    }
+
     /// Shown when a playing app's tap never clocks. The slider is left alone, so the wording
     /// must not claim the level was forced back to 100%.
     public static let routeNotApplied =

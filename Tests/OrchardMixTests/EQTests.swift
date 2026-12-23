@@ -25,6 +25,14 @@ import Testing
     #expect(MixRoute.plan(volume: 1, muted: false, boost: 1, deviceUID: nil, eq: off, playing: silent) == .unity)
 }
 
+@Test func aLevelShownAs100IsNotRouted() {
+    #expect(MixRoute.level(0.998) == 1)
+    #expect(MixRoute.level(1.4) == 1)
+    #expect(MixRoute.level(-1) == 0)
+    // Shown as 99%.
+    #expect(MixRoute.level(0.99) == 0.99)
+}
+
 @Test func silentSavedVolumeWaitsToStartATap() {
     #expect(MixRoute.defersNewTapUntilPlayback(playing: false, hasTap: false))
     #expect(!MixRoute.defersNewTapUntilPlayback(playing: true, hasTap: false))
