@@ -6,6 +6,8 @@ a minor bump may change how things look or behave.
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-22
+
 ### Mixer
 - An equalizer for every app. The new button on a row opens 10 bands, from 32 Hz to 16 kHz and ±12 dB, with five presets: Flat, Bass Boost, Bass Cut, Treble Boost and Vocal Clarity. Each app keeps its own curve. Double-click a band to put it back to 0.
 - Don't need it? Turn off **Equalizer** in the settings menu. The buttons go away, apps play without it, and your curves are kept.
