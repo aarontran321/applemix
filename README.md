@@ -23,7 +23,7 @@ A free, open-source per-app volume mixer for macOS 14.4 or later.
 
 2. **Open the mixer.** Click the speaker icon in the menu bar. Every app that is playing sound has its own slider.
 
-3. **Allow System Audio Recording.** macOS asks the first time you turn an app down. OrchardMix needs this to change an app's volume, and restarts itself once after you allow it. It never records or saves audio.
+3. **Allow System Audio Recording.** macOS asks the first time you change an app's sound. OrchardMix needs this for its volume and equalizer, and restarts itself once after you allow it. It never records or saves audio.
 
 To update, run the same command again. If you have AppleMix, the old name of this app, it is replaced and your settings are kept.
 
@@ -44,11 +44,11 @@ With either of these, macOS blocks the first launch because OrchardMix isn't not
 
 - **A slider per app**, separate from the system volume. Click an app's icon to mute it.
 - **Boost** a quiet app up to 4× by clicking the **1×** under its icon.
-- **Shape the sound of each app** with its own 10-band equalizer and presets like Bass Boost and Vocal Clarity. Click the sliders button on its row. To hide it, turn off **Equalizer** in the settings menu (gear icon).
+- **Shape the sound of each app** with its own 10-band equalizer and presets like Bass Boost and Vocal Clarity. Click the sliders button on its row; **Flat** turns it off again. To hide the equalizer everywhere, turn off **Equalizer** in the settings menu (gear icon).
 - **Send an app to a different output**, so a call goes to your headphones while music stays on the speakers.
 - **Switch the Mac's output** or connect your AirPods from the top of the mixer.
 - **Play, pause and skip** for Spotify, Music and whatever else is playing.
-- **Spotify and Music stay in the list** while they're open, ready to play. Other apps leave 5 minutes after they stop, or right away if you click **×**.
+- **Spotify and Music keep their place** while they're open, ready to play. Any other app keeps its place for 5 minutes after it stops, or until you click **×**. Then it moves down to **Other apps**, or leaves the list if **Show Only Playing Apps** is on.
 - **Pin** an app to keep its row, or **ignore** it to leave its sound alone.
 - **Use the keyboard.** ↑ ↓ pick an app, ← → change its volume, **M** mutes, and a number then Return sets that percent.
 - **Remembers every app's settings.** Quitting OrchardMix puts all volumes back to normal.
@@ -59,7 +59,7 @@ When you change an app's volume, OrchardMix catches that app's sound on its way 
 
 The slider can only turn an app down from its original volume. **Boost** goes past that by multiplying the sound: **2×** makes the signal twice as strong, **3×** three times and **4×** four times. Your ears don't hear that as twice as loud; **2×** is a clear step up, and **4×** is roughly double.
 
-Your speakers have a maximum level, so OrchardMix softens any peaks that boost would push past it. That's why boost works best on quiet apps: one that is already loud has little room left, and can sound squashed or distorted.
+Your speakers have a maximum level, so OrchardMix softens any peaks that boost or the equalizer would push past it. That's why boost works best on quiet apps: one that is already loud has little room left, and can sound squashed or distorted.
 
 ## Calls on AirPods and Bluetooth headphones
 
@@ -73,7 +73,7 @@ If you picked a microphone inside the call app itself, change it there to your M
 
 | Problem | Fix |
 |---|---|
-| Apps go quiet or silent below 100% | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app and allow it again. This happens once when you update from a version before 0.1.5. |
+| Apps go quiet or silent when you change their volume or equalizer | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app and allow it again. This happens once when you update from a version before 0.1.5. |
 | macOS won't open OrchardMix | Go to **System Settings → Privacy & Security** and click **Open Anyway**. |
 | An app isn't in the list | It shows up once it plays sound. Videos that start muted in Chrome, Edge, Brave and Arc show up right away. If **Show Only Playing Apps** is on in settings, turn it off to see quiet apps. |
 | Sound gets worse during a call | See [Calls on AirPods and Bluetooth headphones](#calls-on-airpods-and-bluetooth-headphones). |

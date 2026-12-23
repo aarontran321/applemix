@@ -10,7 +10,7 @@ a minor bump may change how things look or behave.
 - An equalizer for every app. The new button on a row opens 10 bands, from 32 Hz to 16 kHz and ±12 dB, with five presets: Flat, Bass Boost, Bass Cut, Treble Boost and Vocal Clarity. Each app keeps its own curve. Double-click a band to put it back to 0.
 - Don't need it? Turn off **Equalizer** in the settings menu. The buttons go away, apps play without it, and your curves are kept.
 - Spotify and Music keep their row while they're open, so you can press play from the mixer.
-- When a video or song stops, its row stays for 5 minutes instead of disappearing, with an **×** to remove it right away. It comes back when the app plays again. Short sounds such as notifications still leave at once.
+- When a video or song stops, its row keeps its place for 5 minutes, with an **×** to clear it right away. It comes back when the app plays again. Short sounds such as notifications still leave at once.
 - An app's output icon is blue again while it plays on a different device than the Mac's main output.
 - The mixer is slightly wider, so app names still fit next to the new button.
 
