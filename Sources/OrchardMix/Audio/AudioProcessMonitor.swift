@@ -48,6 +48,8 @@ final class AudioProcessMonitor {
     /// (including Continuity calls) are played by avconferenced, never by the app itself.
     private static let serviceOwners = CallAttribution.serviceOwners
     var onChange: (() -> Void)?
+    /// An app opened or quit, even one with no audio. Only while the menu is open.
+    var onRunningAppsChange: (() -> Void)?
     /// Last FaceTime or Phone that was frontmost. Used when a call starts in the background.
     private var lastActiveCallApp: String?
     /// Call app that owns the live shared service. Held so focusing the other call app
@@ -95,6 +97,7 @@ final class AudioProcessMonitor {
     func stop() {
         accepting = false
         onChange = nil
+        onRunningAppsChange = nil
         listListener = nil
         outputListeners.removeAll()
         stopVideoLocks()
@@ -133,7 +136,10 @@ final class AudioProcessMonitor {
             let token = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: name, object: nil, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleRefresh() }
+                MainActor.assumeIsolated {
+                    self?.scheduleRefresh()
+                    self?.onRunningAppsChange?()
+                }
             }
             observers.append(token)
         }

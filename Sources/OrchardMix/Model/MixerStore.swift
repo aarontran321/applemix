@@ -114,7 +114,7 @@ final class MixerStore {
     /// Apps that stopped, or that the user paused or muted from the mixer. Session-only, so a relaunch starts clean.
     private var held: [String: HeldApp] = [:]
     /// Rows the user removed, by the process they were. Until the app plays again.
-    private var dismissed: [String: pid_t] = [:]
+    private var dismissed: [String: (pid: pid_t, date: Date)] = [:]
     /// Since when each app has been playing, as far as the mixer has seen.
     @ObservationIgnored private var activeSince: [String: Date] = [:]
     /// What was playing when the mixer closed. Clicking a browser to stop its video closes the mixer first.
@@ -163,6 +163,7 @@ final class MixerStore {
             ignored = saved.filter { !$0.key.hasPrefix("pid:") }
         }
         monitor.onChange = { [weak self] in self?.syncApps() }
+        monitor.onRunningAppsChange = { [weak self] in self?.refreshHolds() }
         engine.onChange = { [weak self] in
             guard let self else { return }
             self.errors = self.engine.errors
@@ -320,7 +321,7 @@ final class MixerStore {
     }
 
     private func keepsPlayer(_ app: AudioApp) -> Bool {
-        HeldMixerRow.keepsPlayer(app.id, pid: app.pid, dismissedPID: dismissed[app.id])
+        HeldMixerRow.keepsPlayer(app.id, pid: app.pid, dismissedPID: dismissed[app.id]?.pid)
     }
 
     /// Take a quiet row off the list until the app plays again.
@@ -328,17 +329,29 @@ final class MixerStore {
         let live = sortedApps.first { $0.id == app.id } ?? app
         dropHold(app.id)
         guard live.isActive || HeldMixerRow.musicPlayers.contains(app.id) else { return }
-        dismissed[app.id] = live.pid
+        let date = Date()
+        dismissed[app.id] = (live.pid, date)
         guard live.isActive else { return }
         // Paused, but the app hasn't let go of its audio yet. Never hide one that keeps making sound.
         DispatchQueue.main.asyncAfter(deadline: .now() + HeldMixerRow.lingerLimit) { [weak self] in
-            guard let self, self.sortedApps.contains(where: { $0.id == app.id && $0.isActive }) else { return }
+            // It may have been removed again since, with a wait of its own.
+            guard let self, self.dismissed[app.id]?.date == date,
+                  self.sortedApps.contains(where: { $0.id == app.id && $0.isActive }) else { return }
             self.dismissed[app.id] = nil
         }
     }
 
     private func isDismissed(_ app: AudioApp) -> Bool {
-        dismissed[app.id] == app.pid
+        dismissed[app.id]?.pid == app.pid
+    }
+
+    /// A removed app started playing again. Reopening the mixer lists every playing app as new, including
+    /// one that is only slow to let go of its audio, so that alone doesn't count.
+    private func restoreIfRestarted(_ app: AudioApp, wasActive: Bool?) {
+        guard app.isActive, wasActive != true, let removed = dismissed[app.id] else { return }
+        if wasActive == false || menuListReady || Date().timeIntervalSince(removed.date) > HeldMixerRow.lingerLimit {
+            dismissed[app.id] = nil
+        }
     }
 
     /// True as soon as the app is paused, even while a browser still holds its audio open.
@@ -556,7 +569,7 @@ final class MixerStore {
         revision += 1
         for app in apps {
             if previous[app.id] != app.isActive { recency[app.id] = revision }
-            if app.isActive, previous[app.id] != true, dismissed[app.id] != nil { dismissed[app.id] = nil }
+            restoreIfRestarted(app, wasActive: previous[app.id])
             if isIgnored(app.id) {
                 engine.remove(key: app.id)
                 continue
@@ -566,7 +579,8 @@ final class MixerStore {
         if menuListReady {
             holdStopped(sortedApps.filter { $0.isActive && staysAfterStop($0) }, in: apps, since: Date())
         }
-        let now = Date()
+        // Already playing when the mixer opened: there is no telling since when, so not a short sound.
+        let now = menuListReady ? Date() : .distantPast
         activeSince = Dictionary(uniqueKeysWithValues: apps.filter(\.isActive).map { ($0.id, activeSince[$0.id] ?? now) })
         sortedApps = apps.sorted { lhs, rhs in
             if lhs.isActive != rhs.isActive { return lhs.isActive }
