@@ -79,6 +79,13 @@ public enum MixRoute: Equatable {
     /// A saved volume still counts while the app is silent; the tap itself waits until playback.
     case engaged
 
+    /// Anything the mixer shows as 100% is 100%. A drag that ends a hair short would otherwise keep a route
+    /// running for a difference nobody can hear.
+    public static func level(_ volume: Float) -> Float {
+        let level = min(1, max(0, volume))
+        return level >= 0.995 ? 1 : level
+    }
+
     /// Shown when a playing app's tap never clocks. The slider is left alone, so the wording
     /// must not claim the level was forced back to 100%.
     public static let routeNotApplied =
@@ -164,6 +171,13 @@ public enum EQPreset: String, CaseIterable, Identifiable {
 
     public static func matching(_ eq: EQSettings) -> EQPreset? {
         allCases.first { $0.settings == eq }
+    }
+
+    /// The app's Custom curve after a band was moved: the curve itself, unless it is a preset's. Moving every
+    /// band back to 0 by hand clears it. Picking a preset doesn't come through here, so Custom survives that.
+    public static func custom(afterEditing eq: EQSettings, previous: EQSettings?) -> EQSettings? {
+        if eq.isFlat { return nil }
+        return matching(eq) == nil ? eq : previous
     }
 }
 

@@ -25,9 +25,7 @@ A free, open-source per-app volume mixer for macOS 14.4 or later.
 
 3. **Allow System Audio Recording.** macOS asks the first time you change an app's sound. OrchardMix needs this for its volume and equalizer, and restarts itself once after you allow it. It never records or saves audio.
 
-To update, run the same command again. If you have AppleMix, the old name of this app, it is replaced and your settings are kept.
-
-From 0.1.5 on, updates keep the audio permission. Coming from an older version, you need to allow it one last time; see [Troubleshooting](#troubleshooting).
+To update, run the same command again. The settings menu (gear icon) shows your version; click it to see if there is a newer one. Updating keeps your settings and the audio permission.
 
 ### Other ways to install
 
@@ -38,13 +36,13 @@ brew tap aarontran321/orchardmix https://github.com/aarontran321/orchardmix
 brew install --cask aarontran321/orchardmix/orchardmix
 ```
 
-With either of these, macOS blocks the first launch because OrchardMix isn't notarized by Apple. Open it once, click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+With either of these, macOS blocks the first launch because OrchardMix isn't notarized by Apple. Open it once, click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Homebrew updates with `brew upgrade --cask orchardmix`.
 
 ## What it does
 
 - **A slider per app**, separate from the system volume. Click an app's icon to mute it.
 - **Boost** a quiet app up to 4× by clicking the **1×** under its icon.
-- **Shape the sound of each app** with its own 10-band equalizer and presets like Bass Boost and Vocal Clarity. Click the sliders button on its row; **Flat** turns it off again. To hide the equalizer everywhere, turn off **Equalizer** in the settings menu (gear icon).
+- **Shape the sound of each app** with its own 10-band equalizer and presets like Bass Boost and Vocal Clarity. Click the sliders button on its row and pick a preset, or drag the bands to make your own. Each app remembers its **Custom** curve, and **Flat** turns the equalizer off. To hide the equalizer everywhere, turn off **Equalizer** in the settings menu (gear icon).
 - **Send an app to a different output**, so a call goes to your headphones while music stays on the speakers.
 - **Switch the Mac's output** or connect your AirPods from the top of the mixer.
 - **Play, pause and skip** for Spotify, Music and whatever else is playing.
@@ -73,7 +71,7 @@ If you picked a microphone inside the call app itself, change it there to your M
 
 | Problem | Fix |
 |---|---|
-| Apps go quiet or silent when you change their volume or equalizer | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app and allow it again. This happens once when you update from a version before 0.1.5. |
+| Apps go quiet or silent when you change their volume or equalizer | Open **System Settings → Privacy & Security → Screen & System Audio Recording**, remove OrchardMix with **−**, then lower an app and allow it again. |
 | macOS won't open OrchardMix | Go to **System Settings → Privacy & Security** and click **Open Anyway**. |
 | An app isn't in the list | It shows up once it plays sound. Videos that start muted in Chrome, Edge, Brave and Arc show up right away. If **Show Only Playing Apps** is on in settings, turn it off to see quiet apps. |
 | Sound gets worse during a call | See [Calls on AirPods and Bluetooth headphones](#calls-on-airpods-and-bluetooth-headphones). |

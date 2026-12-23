@@ -30,7 +30,8 @@ struct EQPanel: View {
     let store: MixerStore
 
     var body: some View {
-        let eq = store.options(for: app).eq
+        let options = store.options(for: app)
+        let eq = options.eq
         VStack(spacing: Layout.snug) {
             HStack(spacing: Layout.snug) {
                 Text("Equalizer")
@@ -38,7 +39,7 @@ struct EQPanel: View {
                     .foregroundStyle(Ink.secondary)
                     .legibleOnGlass()
                 Spacer(minLength: Layout.tight)
-                EQPresetMenu(app: app, store: store, current: EQPreset.matching(eq))
+                EQPresetMenu(app: app, store: store, current: EQPreset.matching(eq), custom: options.customEQ)
             }
             .frame(height: Layout.line)
             HStack(spacing: 0) {
@@ -58,6 +59,7 @@ private struct EQPresetMenu: View {
     let app: AudioApp
     let store: MixerStore
     let current: EQPreset?
+    let custom: EQSettings?
     @State private var hovering = false
 
     var body: some View {
@@ -66,7 +68,12 @@ private struct EQPresetMenu: View {
             MixerMenuGroup {
                 ForEach(EQPreset.allCases) { preset in
                     MixerMenuRow(title: preset.name, checked: current == preset, kind: .choice) {
-                        store.applyEQPreset(preset, for: app)
+                        store.applyEQ(preset.settings, for: app)
+                    }
+                }
+                if let custom {
+                    MixerMenuRow(title: "Custom", checked: current == nil, kind: .choice) {
+                        store.applyEQ(custom, for: app)
                     }
                 }
             }

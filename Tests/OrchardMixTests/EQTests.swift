@@ -25,6 +25,14 @@ import Testing
     #expect(MixRoute.plan(volume: 1, muted: false, boost: 1, deviceUID: nil, eq: off, playing: silent) == .unity)
 }
 
+@Test func aLevelShownAs100IsNotRouted() {
+    #expect(MixRoute.level(0.998) == 1)
+    #expect(MixRoute.level(1.4) == 1)
+    #expect(MixRoute.level(-1) == 0)
+    // Shown as 99%.
+    #expect(MixRoute.level(0.99) == 0.99)
+}
+
 @Test func silentSavedVolumeWaitsToStartATap() {
     #expect(MixRoute.defersNewTapUntilPlayback(playing: false, hasTap: false))
     #expect(!MixRoute.defersNewTapUntilPlayback(playing: true, hasTap: false))
@@ -103,6 +111,14 @@ import Testing
     #expect(EQPreset.vocalClarity.settings.affectsAudio)
     for preset in EQPreset.allCases { #expect(EQPreset.matching(preset.settings) == preset) }
     #expect(EQPreset.matching(EQSettings(bands: [1])) == nil)
+}
+
+@Test func customKeepsTheLastHandMadeCurve() {
+    let mine = EQSettings(bands: [2])
+    #expect(EQPreset.custom(afterEditing: mine, previous: nil) == mine)
+    // Dragging a band past a preset's curve is not making that preset.
+    #expect(EQPreset.custom(afterEditing: EQPreset.bassBoost.settings, previous: mine) == mine)
+    #expect(EQPreset.custom(afterEditing: .off, previous: mine) == nil)
 }
 
 @Test func nyquistBandsAreUnityAndZeroGainPeakingIsNormalized() {
