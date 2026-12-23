@@ -3,26 +3,21 @@ import OrchardMixCore
 import Foundation
 import Testing
 
-@Test func defaultsAreOffAndFlat() {
+@Test func defaultsAreFlat() {
     let eq = EQSettings()
     #expect(eq == .off)
-    #expect(!eq.isEnabled)
     #expect(eq.isFlat)
     #expect(!eq.affectsAudio)
     #expect(eq.bands.count == 10)
 }
 
-@Test func offOrFlatStaysOnTheUnityPath() {
+@Test func flatStaysOnTheUnityPath() {
     let playing = true
     let silent = false
     let off = EQSettings.off
-    let enabledFlat = EQSettings(isEnabled: true)
-    let shaped = EQSettings(bands: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0], isEnabled: true)
-    let savedButOff = EQSettings(bands: shaped.bands, isEnabled: false)
+    let shaped = EQSettings(bands: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
     #expect(MixRoute.plan(volume: 1, muted: false, boost: 1, deviceUID: nil, eq: off, playing: playing) == .unity)
-    #expect(MixRoute.plan(volume: 1, muted: false, boost: 1, deviceUID: nil, eq: enabledFlat, playing: playing) == .unity)
-    #expect(MixRoute.plan(volume: 1, muted: false, boost: 1, deviceUID: nil, eq: savedButOff, playing: playing) == .unity)
     // A curve that changes sound keeps a playing app routed even at 100%.
     #expect(MixRoute.plan(volume: 1, muted: false, boost: 1, deviceUID: nil, eq: shaped, playing: playing) == .engaged)
     // A silent app is not tapped, even with that curve.
@@ -65,42 +60,49 @@ import Testing
 }
 
 @Test func dustGainsCountAsFlat() {
-    let dusty = EQSettings(bands: [0.04, -0.04, 0, 0, 0, 0, 0, 0, 0, 0], isEnabled: true)
+    let dusty = EQSettings(bands: [0.04, -0.04, 0, 0, 0, 0, 0, 0, 0, 0])
     #expect(dusty.isFlat)
     #expect(!dusty.affectsAudio)
-    let audible = EQSettings(bands: [0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0], isEnabled: true)
+    let audible = EQSettings(bands: [0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     #expect(!audible.isFlat)
     #expect(audible.affectsAudio)
 }
 
+@Test func bandsMoveInWholeDecibels() {
+    #expect(EQSettings.snapped(0.4) == 0)
+    #expect(EQSettings.snapped(-0.4) == 0)
+    #expect(EQSettings.snapped(-2.6) == -3)
+    #expect(EQSettings.snapped(40) == 12)
+    #expect(EQSettings.snapped(.nan) == 0)
+}
+
 @Test func decodeClampsAndDefaultsOff() throws {
-    let roundTrip = EQSettings(bands: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], isEnabled: false)
+    let roundTrip = EQSettings(bands: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     let data = try JSONEncoder().encode(roundTrip)
     let decoded = try JSONDecoder().decode(EQSettings.self, from: data)
     #expect(decoded == roundTrip)
 
     let short = try JSONDecoder().decode(EQSettings.self, from: Data(#"{"bands":[3],"isEnabled":true}"#.utf8))
     #expect(short.bands == [3, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    #expect(short.isEnabled)
 
     let hot = try JSONDecoder().decode(EQSettings.self, from: Data(#"{"bands":[40,-40]}"#.utf8))
     #expect(hot.bands[0] == 12)
     #expect(hot.bands[1] == -12)
-    #expect(!hot.isEnabled)
 
     let missing = try JSONDecoder().decode(EQSettings.self, from: Data("{}".utf8))
     #expect(missing == .off)
+
+    // Saved by a version that had an on/off switch.
+    let switchedOff = try JSONDecoder().decode(EQSettings.self, from: Data(#"{"bands":[5],"isEnabled":false}"#.utf8))
+    #expect(switchedOff == .off)
 }
 
 @Test func builtInPresetsHaveExpectedCurves() {
-    #expect(EQPreset.allCases.count == 20)
-    #expect(EQPreset.Category.allCases.count == 5)
-    #expect(EQPreset.flat.settings.isFlat)
-    #expect(EQPreset.flat.settings.isEnabled)
+    #expect(EQPreset.flat.settings == .off)
     #expect(EQPreset.bassBoost.settings.bands == [5, 5, 4, 1, 0, 0, 0, 0, 1, 0])
     #expect(EQPreset.vocalClarity.settings.affectsAudio)
-    #expect(EQPreset.matching(EQPreset.movie.settings.bands) == .movie)
-    #expect(EQPreset.matching([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == nil)
+    for preset in EQPreset.allCases { #expect(EQPreset.matching(preset.settings) == preset) }
+    #expect(EQPreset.matching(EQSettings(bands: [1])) == nil)
 }
 
 @Test func nyquistBandsAreUnityAndZeroGainPeakingIsNormalized() {

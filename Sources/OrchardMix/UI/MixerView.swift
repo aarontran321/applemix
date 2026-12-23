@@ -97,8 +97,8 @@ struct MixerView: View {
             let collapsible = !primary.isEmpty && !others.isEmpty
             let expanded = showOthers || !collapsible
             let visibleOthers = expanded ? others : []
-            let openEQ = EQFeature.surfaced && (primary + visibleOthers).contains { $0.app.id == eqAppID }
-            let eqExtra: CGFloat = openEQ ? Layout.eqPanel + 8 : 0
+            let openEQ = store.showEqualizer && (primary + visibleOthers).contains { $0.app.id == eqAppID }
+            let eqExtra: CGFloat = openEQ ? Layout.eqPanel + Layout.snug : 0
             let visibleRows = primary + visibleOthers
             let rowCount = visibleRows.count
             let gaps = CGFloat(max(0, rowCount - 1)) * Layout.rowGap
@@ -152,6 +152,13 @@ struct MixerView: View {
                         proxy.scrollTo(newFocus, anchor: .center)
                     }
                 }
+                .onChange(of: eqAppID) { _, id in
+                    // The list may already be at its full height, with the new panel below the fold.
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo(MixerFocus.app(id))
+                    }
+                }
             }
         }
     }
@@ -183,7 +190,6 @@ struct MixerView: View {
     }
 
     private func toggleEQ(_ id: String) {
-        guard EQFeature.surfaced else { return }
         withAnimation(.easeOut(duration: 0.15)) {
             eqAppID = eqAppID == id ? nil : id
         }
@@ -502,10 +508,10 @@ private struct AppRow: View {
     var body: some View {
         let settings = store.options(for: app)
         let routeError = store.errors[app.id]
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Layout.snug) {
             row(settings, routeError: routeError)
-            if EQFeature.surfaced && eqOpen {
-                EQPanel(app: app, store: store, playing: app.isPlaying)
+            if store.showEqualizer && eqOpen {
+                EQPanel(app: app, store: store)
             }
         }
         .frame(minHeight: contentHeight(routeError), alignment: .top)
@@ -536,9 +542,14 @@ private struct AppRow: View {
                     if store.media.supports(app) {
                         MediaButtons(app: app, store: store, hovering: hovering || focused)
                     }
-                    eqButton(settings)
-                    AppOutputButton(store: store, app: app)
-                    AppOptionsMenu(app: app, settings: settings, store: store)
+                    // No gap: their click areas already keep the icons apart.
+                    HStack(spacing: 0) {
+                        if store.showEqualizer {
+                            EQButton(app: app, active: settings.eq.affectsAudio, open: eqOpen, toggle: onToggleEQ)
+                        }
+                        AppOutputButton(store: store, app: app)
+                        AppOptionsMenu(app: app, settings: settings, store: store)
+                    }
                 }
                 // Lines the dots up with the percent below, not the edge of their click area.
                 .padding(.trailing, -5)
@@ -569,6 +580,8 @@ private struct AppRow: View {
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Pinned")
+            } else if store.canDismiss(app) {
+                DismissButton(app: app, store: store)
             }
             if let uid = settings.deviceUID {
                 let output = store.outputs.first { $0.uid == uid }
@@ -584,29 +597,6 @@ private struct AppRow: View {
                     .help(error)
             }
         }
-    }
-
-    @ViewBuilder private func eqButton(_ settings: AppSettings) -> some View {
-        if EQFeature.surfaced {
-            eqControl(settings)
-        }
-    }
-
-    private func eqControl(_ settings: AppSettings) -> some View {
-        let active = settings.eq.affectsAudio
-        return Button(action: onToggleEQ) {
-            Image(systemName: "slider.vertical.3")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(active ? AnyShapeStyle(.orange) : AnyShapeStyle(eqOpen ? .primary : .secondary))
-                .frame(width: 16, height: Layout.line)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .layoutPriority(2)
-        .help(eqOpen ? "Hide equalizer" : "Equalizer")
-        .accessibilityLabel(eqOpen ? "Hide equalizer for \(app.name)" : "Equalizer for \(app.name)")
-        .accessibilityValue(active ? "On" : "Off")
     }
 
     /// Clicking the icon mutes, like Control Center. A badge shows the state (always when muted, on hover otherwise).
@@ -651,6 +641,29 @@ private struct AppRow: View {
         guard let icon else { return NSWorkspace.shared.icon(for: .application) }
         icons.setObject(icon, forKey: key)
         return icon
+    }
+}
+
+/// Removes a quiet row. Always visible: things shown only on hover weren't found.
+private struct DismissButton: View {
+    let app: AudioApp
+    let store: MixerStore
+    @State private var hovering = false
+
+    var body: some View {
+        Button { store.dismiss(app) } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(hovering ? Ink.primary : Ink.tertiary)
+                .legibleOnGlass()
+                .hoverLift(hovering)
+                .frame(width: 16, height: Layout.line)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Remove until it plays again")
+        .accessibilityLabel("Remove \(app.name) until it plays again")
     }
 }
 
@@ -876,6 +889,10 @@ private struct MixerFooter: View {
                 MixerMenuRow(title: "Show Only Playing Apps", symbol: "play.circle", checked: store.showOnlyPlaying,
                              kind: .toggle, dismissOnClick: false) {
                     store.showOnlyPlaying.toggle()
+                }
+                MixerMenuRow(title: "Equalizer", symbol: "slider.vertical.3", checked: store.showEqualizer,
+                             kind: .toggle, dismissOnClick: false) {
+                    store.showEqualizer.toggle()
                 }
                 MixerMenuRow(title: "Launch at Login", symbol: "power", checked: store.launchAtLogin,
                              kind: .toggle, dismissOnClick: false) {

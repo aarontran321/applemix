@@ -1,163 +1,164 @@
+import AppKit
 import OrchardMixCore
 import SwiftUI
 
-/// One 10-band EQ for an app. The switch starts off; the curve starts flat.
+/// Opens an app's equalizer under its row. Orange, like boost, while the EQ changes the sound.
+struct EQButton: View {
+    let app: AudioApp
+    let active: Bool
+    let open: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            Image(systemName: "slider.vertical.3")
+                .foregroundStyle(active ? Color.orange : hovering || open ? Ink.primary : Ink.tertiary)
+                .rowButton(hovering: hovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(open ? "Hide equalizer" : "Equalizer")
+        .accessibilityLabel(open ? "Hide equalizer for \(app.name)" : "Equalizer for \(app.name)")
+        .accessibilityValue(active ? "On" : "Off")
+    }
+}
+
+/// One app's 10-band EQ. Flat is off, so it needs no switch.
 struct EQPanel: View {
     let app: AudioApp
     let store: MixerStore
-    var playing: Bool
 
     var body: some View {
-        let eq = store.settings(for: app).eq
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Toggle(isOn: Binding(
-                    get: { store.settings(for: app).eq.isEnabled },
-                    set: { store.setEQEnabled($0, for: app) }
-                )) {
-                    Text("EQ")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .accessibilityLabel("EQ for \(app.name)")
-                Spacer(minLength: 4)
-                presetMenu(eq)
+        let eq = store.options(for: app).eq
+        VStack(spacing: Layout.snug) {
+            HStack(spacing: Layout.snug) {
+                Text("Equalizer")
+                    .font(Fonts.caption)
+                    .foregroundStyle(Ink.secondary)
+                    .legibleOnGlass()
+                Spacer(minLength: Layout.tight)
+                EQPresetMenu(app: app, store: store, current: EQPreset.matching(eq))
             }
-            Text(status(eq))
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+            .frame(height: Layout.line)
             HStack(spacing: 0) {
                 ForEach(0..<EQSettings.bandCount, id: \.self) { index in
-                    EQBandSlider(
-                        label: EQSettings.frequencyLabels[index],
-                        gain: eq.bands[index]
-                    ) { gain in
+                    EQBandSlider(label: EQSettings.frequencyLabels[index], gain: eq.bands[index]) { gain in
                         store.setEQBand(index, gain, for: app)
                     }
                 }
             }
-            .opacity(eq.isEnabled ? 1 : 0.35)
-            .allowsHitTesting(eq.isEnabled)
-            .animation(.easeOut(duration: 0.15), value: eq.isEnabled)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 8)
         .frame(height: Layout.eqPanel, alignment: .top)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement(children: .contain)
     }
+}
 
-    private func status(_ eq: EQSettings) -> String {
-        if !eq.isEnabled { return "Off" }
-        if eq.isFlat { return "Flat" }
-        if !playing { return "On when \(app.name) plays" }
-        return "On"
-    }
+private struct EQPresetMenu: View {
+    let app: AudioApp
+    let store: MixerStore
+    let current: EQPreset?
+    @State private var hovering = false
 
-    private func presetMenu(_ eq: EQSettings) -> some View {
-        let current = EQPreset.matching(eq.bands)
-        return MixerMenu(minWidth: 188, alignment: .leading) {
-            ForEach(EQPreset.Category.allCases) { category in
-                MixerMenuGroup {
-                    MixerMenuSection(title: category.rawValue)
-                    ForEach(EQPreset.presets(for: category)) { preset in
-                        MixerMenuRow(title: preset.name, symbol: "slider.vertical.3", checked: current == preset, kind: .choice) {
-                            store.applyEQPreset(preset, for: app)
-                        }
+    var body: some View {
+        let name = current?.name ?? "Custom"
+        MixerMenu(minWidth: 160, alignment: .trailing) {
+            MixerMenuGroup {
+                ForEach(EQPreset.allCases) { preset in
+                    MixerMenuRow(title: preset.name, checked: current == preset, kind: .choice) {
+                        store.applyEQPreset(preset, for: app)
                     }
                 }
             }
         } label: {
-            HStack(spacing: 3) {
-                Text(current?.name ?? "Custom")
+            HStack(spacing: Layout.tight) {
+                Text(name)
+                    .font(Fonts.caption)
                     .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .bold))
+                    .hoverLift(hovering)
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(hovering ? Ink.primary : Ink.secondary)
+            .legibleOnGlass()
+            .frame(height: Layout.line)
+            .contentShape(Rectangle().inset(by: -Layout.tight))
         }
         .fixedSize()
+        .onHover { hovering = $0 }
         .help("EQ preset")
         .accessibilityLabel("EQ preset for \(app.name)")
-        .accessibilityValue(current?.name ?? "Custom")
+        .accessibilityValue(name)
     }
 }
 
-/// Vertical −12…+12 dB band. A release near the center snaps to 0 dB so flat is a real detent.
+/// One band, -12 to +12 dB: the volume slider stood on end, filled from the 0 dB middle.
+/// A double-click puts it back to 0.
 private struct EQBandSlider: View {
     let label: String
     let gain: Float
     let onChange: (Float) -> Void
 
+    private static let track: CGFloat = 4
+    private static let thumbWidth: CGFloat = 14
+    private static let thumbHeight: CGFloat = 10
+    private static let travel = Layout.eqTrack - thumbHeight
+
     var body: some View {
-        VStack(spacing: 2) {
-            Text(dbText(gain))
-                .font(.system(size: 8, weight: .medium).monospacedDigit())
-                .foregroundStyle(abs(gain) < EQSettings.flatThreshold ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                .frame(height: 11)
-            GeometryReader { geo in
-                let height = geo.size.height
-                let span = EQSettings.maxGainDB - EQSettings.minGainDB
-                let fraction = CGFloat((gain - EQSettings.minGainDB) / span)
-                let y = height * (1 - min(1, max(0, fraction)))
-                ZStack {
-                    Capsule()
-                        .fill(.quaternary)
-                        .frame(width: 3)
-                    Rectangle()
-                        .fill(.primary.opacity(0.28))
-                        .frame(width: 12, height: 1)
-                    Circle()
-                        .fill(.primary)
-                        .frame(width: 9, height: 9)
-                        .position(x: geo.size.width / 2, y: y)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            onChange(gain(at: value.location.y, height: height))
-                        }
-                        .onEnded { value in
-                            var next = gain(at: value.location.y, height: height)
-                            if abs(next) < 0.35 { next = 0 }
-                            onChange(next)
-                        }
-                )
-                .onTapGesture(count: 2) { onChange(0) }
+        // Distance of the thumb from the middle. Positive is up.
+        let rise = CGFloat(gain / EQSettings.maxGainDB) * Self.travel / 2
+        VStack(spacing: Layout.hair) {
+            Text(readout)
+                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                .foregroundStyle(Ink.primary)
+                .opacity(gain == 0 ? 0 : 1)
+                .frame(height: Layout.eqLabel)
+            ZStack {
+                Capsule()
+                    .fill(Color.white.opacity(Ink.track))
+                    .frame(width: Self.track)
+                Rectangle()
+                    .fill(Color.white.opacity(Ink.track))
+                    .frame(width: Self.thumbWidth, height: 1)
+                Rectangle()
+                    .fill(.white)
+                    .frame(width: Self.track, height: abs(rise))
+                    .offset(y: -rise / 2)
+                Capsule()
+                    .fill(.white)
+                    .frame(width: Self.thumbWidth, height: Self.thumbHeight)
+                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                    .offset(y: -rise)
             }
-            .frame(height: 96)
+            .frame(maxWidth: .infinity)
+            .frame(height: Layout.eqTrack)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        let fromMiddle = Layout.eqTrack / 2 - drag.location.y
+                        onChange(Float(fromMiddle / (Self.travel / 2)) * EQSettings.maxGainDB)
+                    }
+                    .onEnded { drag in
+                        if drag.translation == .zero, NSApp.currentEvent?.clickCount == 2 { onChange(0) }
+                    }
+            )
             Text(label)
-                .font(.system(size: 8))
-                .foregroundStyle(.secondary)
-                .frame(height: 11)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Ink.secondary)
+                .frame(height: Layout.eqLabel)
         }
-        .frame(maxWidth: .infinity)
+        .legibleOnGlass()
+        .help("\(label) Hz. Double-click for 0 dB.")
         .accessibilityElement()
         .accessibilityLabel("\(label) hertz")
-        .accessibilityValue("\(dbText(gain)) decibels")
-        .help("\(label) Hz, \(dbText(gain)) dB")
+        .accessibilityValue("\(readout) decibels")
         .accessibilityAdjustableAction { direction in
-            let step: Float = direction == .increment ? 1 : -1
-            var next = EQSettings.clamp(gain + step)
-            if abs(next) < 0.35 { next = 0 }
-            onChange(next)
+            onChange(gain + (direction == .increment ? 1 : -1))
         }
     }
 
-    private func gain(at y: CGFloat, height: CGFloat) -> Float {
-        let span = EQSettings.maxGainDB - EQSettings.minGainDB
-        let fraction = Float(1 - min(1, max(0, y / max(height, 1))))
-        return EQSettings.clamp(EQSettings.minGainDB + fraction * span)
-    }
-
-    private func dbText(_ gain: Float) -> String {
-        let rounded = Int(gain.rounded())
-        if rounded == 0 { return "0" }
-        return rounded > 0 ? "+\(rounded)" : "\(rounded)"
+    private var readout: String {
+        gain > 0 ? "+\(Int(gain.rounded()))" : "\(Int(gain.rounded()))"
     }
 }

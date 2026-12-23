@@ -112,6 +112,8 @@ struct AppOutputButton: View {
         let uid = store.options(for: app).deviceUID
         let selected = store.outputs.first { $0.uid == uid }
         let known = selected != nil
+        // Blue only when the app really plays somewhere other than the Mac's own output.
+        let elsewhere = known && uid != store.defaultUID
         MixerMenu(minWidth: 220, alignment: .trailing) {
             MixerMenuGroup {
                 MixerMenuRow(
@@ -141,6 +143,7 @@ struct AppOutputButton: View {
         } label: {
             Image(systemName: uid == nil ? "display" : (selected?.symbol ?? "speaker.wave.2"))
                 .foregroundStyle(uid != nil && !known ? Color.orange
+                    : elsewhere ? Color.blue
                     : hovering || uid != nil ? Ink.primary : Ink.tertiary)
                 .rowButton(hovering: hovering)
         }

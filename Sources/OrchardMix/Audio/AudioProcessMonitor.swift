@@ -259,7 +259,10 @@ final class AudioProcessMonitor {
         }
 
         if menuOpen {
-            for app in running.regularApps(where: CallAttribution.isCallApp) {
+            // Listed even before they have made a sound: call apps, and music players for their Play button.
+            for app in running.regularApps(where: {
+                CallAttribution.isCallApp($0) || HeldMixerRow.musicPlayers.contains($0)
+            }) {
                 guard let bundleID = app.bundleIdentifier else { continue }
                 if grouped[bundleID] == nil {
                     grouped[bundleID] = AudioApp(

@@ -1,12 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The equalizer stays compiled, and saved curves stay on disk.
-/// The mixer does not show it or feed it to the route until this is on.
-enum EQFeature {
-    static let surfaced = false
-}
-
 enum GlassMetrics {
     /// Width of the edge left as bare glass. Keep it thin: at 13 it was a thick white frame around a gray
     /// box over a white window, and looked smudged over text.

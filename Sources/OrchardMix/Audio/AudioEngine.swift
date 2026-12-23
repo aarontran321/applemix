@@ -88,7 +88,7 @@ final class AudioEngine {
     private var idleRemovals: [String: DispatchWorkItem] = [:]
     private static let idleGrace: TimeInterval = 30
 
-    /// `eq` that is off or flat does not change the unity rule. An EQ that is on and not flat
+    /// A flat `eq` does not change the unity rule. An EQ that is not flat
     /// keeps a playing app routed at 100% so the callback can run it. A silent app is not tapped for EQ.
     func apply(key: String, processObjectIDs: [AudioObjectID], volume: Float, muted: Bool,
                boost: Float, deviceUID: String?, eq: EQSettings = .off, playing: Bool = false) {
@@ -134,7 +134,7 @@ final class AudioEngine {
         if plan == .unity {
             if !playing {
                 // Keep a warm route through short gaps (track changes), then let the app play directly.
-                // No new tap for a silent app, including one whose EQ is on.
+                // No new tap for a silent app, including one with an EQ curve.
                 guard hasRoute(key) else {
                     remove(key: key)
                     return

@@ -48,6 +48,8 @@ final class MediaControls {
                                        notification: "com.apple.Music.playerInfo"),
     ]
 
+    /// A music player started playing. Arrives even while the mixer is closed.
+    @ObservationIgnored var onPlayerStarted: ((String) -> Void)?
     private var nowPlaying: Owner?
     private var scripted: [String: Scripted] = [:]
     private var optimistic: [String: Optimistic] = [:]
@@ -154,6 +156,7 @@ final class MediaControls {
         let pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier ?? 0
         scripted[bundleID] = Scripted(playing: playing, pid: pid)
         optimistic[bundleID] = nil
+        if playing { onPlayerStarted?(bundleID) }
     }
 
     private func sendAppleEvent(_ command: MediaCommand, codes: ScriptCodes, to bundleID: String) {

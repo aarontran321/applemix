@@ -44,16 +44,18 @@ With either of these, macOS blocks the first launch because OrchardMix isn't not
 
 - **A slider per app**, separate from the system volume. Click an app's icon to mute it.
 - **Boost** a quiet app up to 4× by clicking the **1×** under its icon.
+- **Shape the sound of each app** with its own 10-band equalizer and presets like Bass Boost and Vocal Clarity. Click the sliders button on its row. To hide it, turn off **Equalizer** in the settings menu (gear icon).
 - **Send an app to a different output**, so a call goes to your headphones while music stays on the speakers.
 - **Switch the Mac's output** or connect your AirPods from the top of the mixer.
 - **Play, pause and skip** for Spotify, Music and whatever else is playing.
+- **Spotify and Music stay in the list** while they're open, ready to play. Other apps leave 5 minutes after they stop, or right away if you click **×**.
 - **Pin** an app to keep its row, or **ignore** it to leave its sound alone.
 - **Use the keyboard.** ↑ ↓ pick an app, ← → change its volume, **M** mutes, and a number then Return sets that percent.
 - **Remembers every app's settings.** Quitting OrchardMix puts all volumes back to normal.
 
 ## How it works
 
-When you change an app's volume, OrchardMix catches that app's sound on its way to your speakers, makes it quieter or louder, and plays it straight away. Other apps aren't touched. An app at 100% and **1×** on the Mac's normal output is left alone completely.
+When you change an app's volume, OrchardMix catches that app's sound on its way to your speakers, makes it quieter or louder, and plays it straight away. Other apps aren't touched. An app at 100% and **1×** on the Mac's normal output, with no equalizer, is left alone completely.
 
 The slider can only turn an app down from its original volume. **Boost** goes past that by multiplying the sound: **2×** makes the signal twice as strong, **3×** three times and **4×** four times. Your ears don't hear that as twice as loud; **2×** is a clear step up, and **4×** is roughly double.
 
